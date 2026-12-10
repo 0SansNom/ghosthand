@@ -22,12 +22,16 @@ class FakeClient:
     def __init__(self):
         self.page = "home"
         self.taps = []
+        self.sequences = []
 
     def screen(self):
         return {"width": 400, "height": 800, "scale": 3, "orientation": "portrait"}
 
     def screenshot(self, fast=False):
         return png()
+
+    def text(self, accurate=True):
+        return []
 
     def tree(self, bundle_id=None):
         label = "Général" if self.page == "home" else "Informations"
@@ -37,6 +41,14 @@ class FakeClient:
     def tap(self, x, y, duration=None):
         self.taps.append((x, y))
         self.page = "general"
+
+    def sequence(self, steps, timeout=3.0):
+        self.sequences.append(steps)
+        self.page = "general"
+
+    def adjust(self, x, y, value):
+        self.adjusted = (x, y, value)
+        return "10"
 
     @staticmethod
     def _frame(x, y, w, h):
@@ -220,3 +232,126 @@ def test_tap_is_skipped_when_the_element_vanished(tmp_path, monkeypatch):
     llm = run_with(tmp_path, monkeypatch, client)
     assert client.taps == []
     assert "is no longer on screen; nothing was tapped" in llm.prompts[1]
+
+
+def test_tap_is_refused_when_a_floating_window_covers_the_element(tmp_path, monkeypatch):
+    video = {"type": "Window", "label": "Picture in Picture", "floating": True,
+             "frame": FakeClient._frame(0, 80, 300, 200),
+             "children": [{"type": "Other", "label": "Video", "frame": FakeClient._frame(0, 80, 300, 200)}]}
+    client = MovingClient([{"type": "Button", "label": "Général", "frame": FakeClient._frame(0, 100, 400, 50)},
+                           video])
+    llm = run_with(tmp_path, monkeypatch, client)
+    assert client.taps == []
+    assert "is under a floating window (Picture in Picture" in llm.prompts[1]
+
+
+def test_tap_sequence_runs_on_the_device_in_one_request(tmp_path, monkeypatch):
+    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("tap_sequence", {"steps": [{"index": 0, "label": ""}, {"index": -1, "label": "Informations"}],
+                                  "reason": "open General then About"}),
+        Decision("finish", {"success": True, "summary": "done"}),
+    ])
+    agent.run("Open About")
+    assert client.sequences == [[{"x": 200, "y": 125}, {"label": "Informations"}]]
+    assert "ok (2 taps)" in llm.prompts[1]
+
+
+def test_bad_tap_sequence_is_reported_and_nothing_is_tapped(tmp_path, monkeypatch):
+    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("tap_sequence", {"steps": [{"index": 7, "label": ""}], "reason": "x"}),
+        Decision("finish", {"success": False, "summary": "stop"}),
+    ])
+    agent.run("Open About")
+    assert client.sequences == []
+    assert "step 1: no element [7] on this screen; nothing was tapped" in llm.prompts[1]
+
+
+def test_adjust_sets_a_wheel_and_refuses_a_button(tmp_path, monkeypatch):
+    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("adjust", {"index": 0, "value": "10", "reason": "a button is no wheel"}),
+        Decision("finish", {"success": False, "summary": "stop"}),
+    ])
+    agent.run("Set the hour")
+    assert not hasattr(client, "adjusted")
+    assert 'is not a picker wheel or a slider; tap it instead' in llm.prompts[1]
+
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("adjust", {"index": 0, "value": "10", "reason": "hour"}),
+        Decision("finish", {"success": True, "summary": "set"}),
+    ])
+    client.tree = lambda bundle_id=None: {"type": "Application", "frame": client._frame(0, 0, 400, 800), "children": [
+        {"type": "PickerWheel", "value": "23 heures", "frame": client._frame(150, 380, 60, 120)}]}
+    agent.run("Set the hour")
+    assert client.adjusted == (180, 440, "10")
+    assert "is now \"10\"" in llm.prompts[1]
+
+
+def test_crashes_during_the_run_are_recorded(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from ghosthand.diagnostics import Crash
+    crash = Crash("com.apple.Preferences", "Preferences", datetime.now(timezone.utc), "EXC_BAD_ACCESS (SIGSEGV)",
+                  ["UIKitCore  layout"], "/reports/Preferences.ips")
+    seen = []
+    monkeypatch.setattr("ghosthand.diagnostics.crashes",
+                        lambda target, since, bundle_id=None, apps_only=False: seen.append(apps_only) or [crash])
+    agent, _, _ = make_agent(tmp_path, [Decision("finish", {"success": False, "summary": "it closed"})])
+    result = agent.run("Open General", run_id="crashy")
+    assert result.crashes == [crash.describe()]
+    assert json.loads((tmp_path / "crashy" / "run.json").read_text())["crashes"] == [crash.describe()]
+    assert seen == [True]  # only apps: system services crash on their own
+
+
+def home_after_tap(client):
+    """The app gives way to the home screen once something is tapped (or Home is pressed)."""
+    tree = client.tree
+
+    def after(bundle_id=None):
+        page = tree(bundle_id)
+        if client.page == "general":
+            page["bundleId"] = "com.apple.springboard"
+        return page
+    client.tree = after
+    client.press = lambda button: setattr(client, "page", "general")
+
+
+def test_an_app_that_crashes_is_reported_in_the_journal(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from ghosthand.diagnostics import Crash
+    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    crash = Crash("com.apple.Preferences", "Preferences", datetime.now(timezone.utc), "EXC_BAD_ACCESS (SIGSEGV)",
+                  ["Preferences  GeneralController.load()"], "/reports/Preferences.ips")
+    monkeypatch.setattr("ghosthand.diagnostics.crashes", lambda target, since, bundle_id=None, apps_only=False:
+                        [crash] if bundle_id in (None, "com.apple.Preferences") else [])
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("tap_element", {"index": 0, "reason": "open it"}),
+        Decision("finish", {"success": False, "summary": "it crashed"}),
+    ])
+    home_after_tap(client)
+    agent.run("Open General")
+    assert ("Step 1: tap_element(index=0) -> ok ([0] Button \"Général\" @(200,125)) — then com.apple.Preferences "
+            "CRASHED: EXC_BAD_ACCESS (SIGSEGV) in Preferences  GeneralController.load()") in llm.prompts[1]
+
+
+def test_an_app_closing_without_a_report_and_home_pressed_on_purpose(tmp_path, monkeypatch):
+    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.agent.CRASH_REPORT_WAIT", 0)
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("tap_element", {"index": 0, "reason": "open it"}),
+        Decision("finish", {"success": False, "summary": "gone"}),
+    ])
+    home_after_tap(client)
+    agent.run("Open General")
+    assert "— then com.apple.Preferences closed by itself (no crash report)" in llm.prompts[1]
+
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("press_home", {"reason": "go home"}),
+        Decision("finish", {"success": True, "summary": "home"}),
+    ])
+    home_after_tap(client)
+    agent.run("Go home")
+    assert "— then" not in llm.prompts[1]

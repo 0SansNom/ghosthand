@@ -1,5 +1,7 @@
-from ghosthand.targeting import element_at, moved, point_changed, relocate
-from ghosthand.tree import Element
+import pytest
+
+from ghosthand.targeting import adjust_value, covered_error, element_at, moved, point_changed, relocate, sequence_steps
+from ghosthand.tree import KEYBOARD, Element
 
 
 def el(index, label, y, type_="Button", identifier="", height=40):
@@ -45,3 +47,56 @@ def test_element_at_picks_the_smallest_element_under_the_point():
     assert element_at([cell, switch], 350, 120) is switch
     assert element_at([cell, switch], 100, 120) is cell
     assert element_at([cell, switch], 100, 500) is None
+
+
+def test_element_at_prefers_what_floats_on_top():
+    back = Element(0, "Button", 20, 70, 44, 30, label="Back", covered_by="Picture in Picture")
+    video = Element(1, "Other", 0, 40, 418, 235, label="Video", floating=True)
+    assert element_at([back, video], 40, 80) is video
+
+
+def test_covered_error():
+    assert covered_error(el(0, "General", y=100)) is None
+    back = Element(0, "Button", 20, 70, 44, 30, label="Back", covered_by="Picture in Picture")
+    assert "is under a floating window (Picture in Picture" in covered_error(back)
+
+
+def test_sequence_steps_turn_indexes_into_points_and_keep_labels():
+    elements = [el(0, "Video", y=100, height=200)]
+    assert sequence_steps([{"index": 0, "label": ""}, {"index": -1, "label": " Full screen "}], elements) == [
+        {"x": 200, "y": 200}, {"label": "Full screen"}]
+
+
+@pytest.mark.parametrize("steps, message", [
+    ([], "the sequence is empty"),
+    ([{"index": 3, "label": ""}], "step 1: no element [3]"),
+    ([{"index": -1, "label": "Play"}, {"index": -1, "label": ""}], "step 2: give an index or a label"),
+    ([{"index": 1, "label": ""}], "step 1: [1] Button \"Back\""),
+])
+def test_sequence_steps_reject_bad_steps(steps, message):
+    elements = [el(0, "Video", y=300), Element(1, "Button", 20, 70, 44, 30, label="Back", covered_by="PiP")]
+    with pytest.raises(ValueError, match=message.replace("[", "\\[").replace("]", "\\]")):
+        sequence_steps(steps, elements)
+
+
+def test_text_read_from_screen_is_tapped_where_it_was_read():
+    target = Element(5, "Text", 300, 600, 100, 20, label="Plein écran", from_screen=True)
+    assert relocate(target, []) is target
+
+
+def test_covered_error_names_the_keyboard():
+    under = Element(0, "Button", 16, 590, 370, 50, label="ajouter un numéro", covered_by=KEYBOARD)
+    assert covered_error(under).startswith('[0] Button "ajouter un numéro" (covered by the keyboard) @(201,615) '
+                                           "is under the keyboard; nothing was tapped")
+
+
+def test_adjust_value_by_element_type():
+    wheel = Element(0, "PickerWheel", 150, 380, 60, 120, value="23 heures")
+    slider = Element(1, "Slider", 36, 680, 330, 30, value="50 %")
+    assert adjust_value(wheel, "10") == "10"
+    assert adjust_value(slider, "1") == 1.0 and adjust_value(slider, "0.25") == 0.25
+    for bad in ("1.5", "max", "-0.1"):
+        with pytest.raises(ValueError, match="from 0 \\(left\\) to 1 \\(right\\)"):
+            adjust_value(slider, bad)
+    with pytest.raises(ValueError, match="not a picker wheel or a slider"):
+        adjust_value(Element(2, "Button", 0, 0, 10, 10, label="OK"), "1")

@@ -1,4 +1,5 @@
 import UIKit
+import Vision
 import XCTest
 
 enum RunnerError: Error, CustomStringConvertible {
@@ -16,6 +17,15 @@ enum RunnerError: Error, CustomStringConvertible {
 final class Router {
     static let springboardID = "com.apple.springboard"
     static let spotlightID = "com.apple.Spotlight"
+    /// System prompts that iOS shows over the app asking for them, as apps of their own. They are
+    /// not among the installed apps the host lists, so they are named here. Add one when a prompt
+    /// on screen is missing from the tree.
+    static let promptServices = [
+        "com.apple.ContactsUI.LimitedAccessPromptView",  // "How do you want to share contacts?"
+    ]
+    static let tappableTypes: [XCUIElement.ElementType] = [
+        .button, .link, .cell, .icon, .switch, .toggle, .menuItem, .segmentedControl, .textField, .searchField,
+    ]
 
     private(set) var shouldStop = false
     /// The app the host last launched or activated; the tree and gestures target it.
@@ -23,6 +33,8 @@ final class Router {
     private var pendingIssues: [String] = []
     /// Installed apps, sent by the host, used to find the foreground app.
     private var knownApps: [String] = []
+    /// The status bar's frame per orientation: it never moves otherwise, and a query costs ~90 ms.
+    private var statusBarFrames: [Int: CGRect] = [:]
 
     func recordIssue(_ message: String) {
         pendingIssues.append(message)
@@ -47,7 +59,8 @@ final class Router {
     private func route(_ request: HTTPRequest) throws -> HTTPResponse {
         switch (request.method, request.path) {
         case ("GET", "/health"):
-            return .json(["ok": true, "currentApp": activeAppID(), "locked": isLocked()])
+            let system = try systemUI()
+            return .json(["ok": true, "currentApp": activeAppID(system), "locked": system.locked])
 
         case ("GET", "/screen"):
             let screen = UIScreen.main
@@ -67,21 +80,41 @@ final class Router {
             // which matters over Wi-Fi.
             return HTTPResponse(status: 200, contentType: "image/jpeg", body: pointSizedJPEG(shot.image))
 
+        case ("GET", "/text"):
+            // Text read off the screen, for what the accessibility tree misses (web content,
+            // custom-drawn views). Frames are in points, like the tree.
+            let accurate = request.query["level"] != "fast"
+            let texts = try recognizeText(in: XCUIScreen.main.screenshot().image, accurate: accurate)
+            // The status bar (clock, signal) is SpringBoard's and its icons read as noise.
+            let bar = statusBarFrame()
+            return .json(["texts": texts.filter { text in
+                guard let frame = text["frame"] as? [String: CGFloat] else { return false }
+                return !bar.contains(CGPoint(x: frame["x"]! + frame["width"]! / 2, y: frame["y"]! + frame["height"]! / 2))
+            }])
+
         case ("GET", "/tree"):
-            let appID = request.query["bundleId"] ?? activeAppID()
+            let system = try systemUI()
+            let appID = request.query["bundleId"] ?? activeAppID(system)
             let app = XCUIApplication(bundleIdentifier: appID)
             let maxDepth = Int(request.query["maxDepth"] ?? "") ?? 60
             var tree = serialize(try app.snapshot(), depth: 0, maxDepth: maxDepth)
             tree["bundleId"] = appID
-            tree["locked"] = isLocked()
+            tree["locked"] = system.locked
+            var children = tree["children"] as? [[String: Any]] ?? []
             // System alerts (permissions, etc.) belong to SpringBoard but sit on top of the app.
-            let springboard = XCUIApplication(bundleIdentifier: Self.springboardID)
-            if appID != Self.springboardID, springboard.alerts.count > 0 {
-                let alerts = try springboard.alerts.allElementsBoundByIndex.map {
-                    serialize(try $0.snapshot(), depth: 0, maxDepth: maxDepth)
-                }
-                tree["children"] = alerts + (tree["children"] as? [[String: Any]] ?? [])
+            if appID != Self.springboardID {
+                children = system.alerts.map { serialize($0, depth: 0, maxDepth: maxDepth) } + children
             }
+            // Picture in Picture: the app playing the video may list its window at (0, 0), which
+            // is wrong, so windows smaller than the screen are dropped; SpringBoard's copy has the
+            // real position. The host marks what it covers, since a tap there would hit the video.
+            children = children.filter { !isSmallerThanScreen($0) }
+            children += system.pictureInPicture.map { window in
+                var node = serialize(window, depth: 0, maxDepth: maxDepth)
+                node["floating"] = true
+                return node
+            }
+            tree["children"] = children
             return .json(tree)
 
         case ("POST", "/tap"):
@@ -93,6 +126,49 @@ final class Router {
                 point.tap()
             }
             return .json(["ok": true])
+
+        case ("POST", "/sequence"):
+            // Several taps in one request, for controls that disappear before another round trip
+            // (video player controls, menus). A step naming an element waits for it to appear.
+            let body = try request.json()
+            guard let steps = body["steps"] as? [[String: Any]], !steps.isEmpty else {
+                throw RunnerError.badRequest("missing 'steps'")
+            }
+            let timeout = body["timeout"] as? Double ?? 3
+            let videos = try systemUI().pictureInPicture
+            for (index, step) in steps.enumerated() {
+                do {
+                    try runStep(step, timeout: timeout, videos: videos)
+                } catch let error as RunnerError {
+                    let done = index == 0 ? "nothing was tapped" : "steps 1-\(index) were done"
+                    throw RunnerError.actionFailed("step \(index + 1) of \(steps.count): \(error); \(done)")
+                }
+            }
+            return .json(["ok": true, "steps": steps.count])
+
+        case ("POST", "/adjust"):
+            // Picker wheels and sliders: a swipe lands on a value only by luck, XCUITest sets it exactly.
+            let body = try request.json()
+            let point = CGPoint(x: try number(body, "x"), y: try number(body, "y"))
+            let app = XCUIApplication(bundleIdentifier: activeAppID())
+            let at = { (query: XCUIElementQuery) in
+                query.allElementsBoundByIndex.last { $0.frame.contains(point) }
+            }
+            if let wheel = at(app.pickerWheels) {
+                guard let value = body["value"] as? String else {
+                    throw RunnerError.badRequest("a picker wheel takes a 'value' string, one of its rows")
+                }
+                wheel.adjust(toPickerWheelValue: value)
+                return .json(["ok": true, "value": wheel.value as? String ?? ""])
+            }
+            if let slider = at(app.sliders) {
+                guard let position = body["value"] as? Double, (0...1).contains(position) else {
+                    throw RunnerError.badRequest("a slider takes a 'value' number from 0 to 1")
+                }
+                slider.adjust(toNormalizedSliderPosition: CGFloat(position))
+                return .json(["ok": true, "value": slider.value as? String ?? ""])
+            }
+            throw RunnerError.actionFailed("no picker wheel or slider at (\(Int(point.x)), \(Int(point.y)))")
 
         case ("POST", "/swipe"):
             let body = try request.json()
@@ -188,28 +264,93 @@ final class Router {
         }
     }
 
-    /// Which app is in front. XCUITest has no public call for this, so we check
-    /// Spotlight (an overlay), then the app we last targeted, then every known app.
-    private func activeAppID() -> String {
-        if isForeground(Self.spotlightID) { return Self.spotlightID }
-        if let id = currentBundleID, isForeground(id) { return id }
-        // Apps opened by tapping an icon, a link or a notification.
-        if let id = knownApps.first(where: { $0 != currentBundleID && isForeground($0) }) {
-            currentBundleID = id
-            return id
-        }
-        currentBundleID = nil
-        return Self.springboardID
+    /// What SpringBoard shows. One snapshot of its tree costs about as much as two queries
+    /// on it, and this needs four.
+    private struct SystemUI {
+        var homeScreen = false
+        var locked = false
+        var alerts: [XCUIElementSnapshot] = []
+        /// Picture in Picture videos on screen, at their real position.
+        var pictureInPicture: [XCUIElementSnapshot] = []
     }
 
-    /// The lock screen shows a padlock with this identifier, whatever the language.
-    private func isLocked() -> Bool {
-        #if targetEnvironment(simulator)
-        return false
-        #else
-        let springboard = XCUIApplication(bundleIdentifier: Self.springboardID)
-        return springboard.descendants(matching: .any)["proud-lock"].exists
-        #endif
+    private func systemUI() throws -> SystemUI {
+        var system = SystemUI()
+        let screen = UIScreen.main.bounds
+        func visit(_ node: XCUIElementSnapshot) {
+            switch node.elementType {
+            // Home screen icons are only in the tree while the home screen is visible.
+            case .icon:
+                system.homeScreen = true
+                return
+            case .alert:
+                system.alerts.append(node)
+                return
+            // SpringBoard draws each Picture in Picture video in a window identified "PIP-…";
+            // one stashed at the edge of the screen is off screen.
+            case .window where node.identifier.hasPrefix("PIP-"):
+                if node.frame.intersects(screen) { system.pictureInPicture.append(node) }
+                return
+            default:
+                break
+            }
+            #if !targetEnvironment(simulator)
+            // The lock screen shows a padlock with this identifier, whatever the language.
+            if node.identifier == "proud-lock" { system.locked = true }
+            #endif
+            node.children.forEach(visit)
+        }
+        visit(try XCUIApplication(bundleIdentifier: Self.springboardID).snapshot())
+        return system
+    }
+
+    private func activeAppID() -> String {
+        activeAppID((try? systemUI()) ?? SystemUI())
+    }
+
+    /// Which app is in front. XCUITest has no public call for this, so we check Spotlight
+    /// (an overlay), the home screen, then the apps in the foreground.
+    ///
+    /// Several apps can report `runningForeground`: one playing a video in Picture in Picture
+    /// stays in that state behind the home screen or another app.
+    private func activeAppID(_ system: SystemUI) -> String {
+        if isForeground(Self.spotlightID) { return Self.spotlightID }
+        if let prompt = Self.promptServices.first(where: isForeground) { return prompt }
+        var found: String?
+        if !system.homeScreen {
+            let current = currentBundleID.flatMap { isForeground($0) ? $0 : nil }
+            // Apps opened by tapping an icon, a link or a notification.
+            let others = knownApps.filter { $0 != currentBundleID && isForeground($0) }
+            // A Picture in Picture app owns a window smaller than the screen (the video); the
+            // app really in front does not. Checking `current` costs most, so it is checked
+            // only when another app could be in front.
+            let otherInFront = others.first { !hasFloatingWindow($0) }
+            if let current, otherInFront == nil || !hasFloatingWindow(current) {
+                found = current
+            } else {
+                found = otherInFront ?? current ?? others.first
+            }
+        }
+        currentBundleID = found
+        return found ?? Self.springboardID
+    }
+
+    /// True if the app has a window smaller than the screen, such as a Picture in Picture video.
+    private func hasFloatingWindow(_ bundleID: String) -> Bool {
+        let screen = UIScreen.main.bounds.size
+        // A block predicate: XCTest rejects key paths into `frame`, and reading each window's
+        // frame would cost one query per window.
+        let smaller = NSPredicate { element, _ in
+            guard let frame = (element as? XCUIElementAttributes)?.frame else { return false }
+            return frame.width < screen.width || frame.height < screen.height
+        }
+        return XCUIApplication(bundleIdentifier: bundleID).windows.matching(smaller).firstMatch.exists
+    }
+
+    private func isSmallerThanScreen(_ node: [String: Any]) -> Bool {
+        guard node["type"] as? String == "Window", let frame = node["frame"] as? [String: CGFloat] else { return false }
+        let screen = UIScreen.main.bounds
+        return (frame["width"] ?? 0) < screen.width || (frame["height"] ?? 0) < screen.height
     }
 
     private func isForeground(_ bundleID: String) -> Bool {
@@ -231,11 +372,104 @@ final class Router {
         }
     }
 
+    /// Taps a point `{x, y}`, or the element `{label, identifier}` once it is on screen, unless
+    /// one of the Picture in Picture `videos` covers it.
+    private func runStep(_ step: [String: Any], timeout: Double, videos: [XCUIElementSnapshot]) throws {
+        let appID = activeAppID()
+        if let x = step["x"] as? Double, let y = step["y"] as? Double {
+            coordinate(x: x, y: y, in: appID).tap()
+            return
+        }
+        let label = step["label"] as? String ?? "", identifier = step["identifier"] as? String ?? ""
+        guard !label.isEmpty || !identifier.isEmpty else {
+            throw RunnerError.badRequest("a step needs x and y, a label or an identifier")
+        }
+        let wanted = NSPredicate(format: "(%@ == '' OR label == %@) AND (%@ == '' OR identifier == %@)",
+                                 label, label, identifier, identifier)
+        // A title often repeats a button's label: what can be tapped comes first.
+        let tappable = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            wanted, NSPredicate(format: "elementType IN %@", Self.tappableTypes.map { $0.rawValue }),
+        ])
+        let name = label.isEmpty ? "identifier \"\(identifier)\"" : "\"\(label)\""
+        // System UI (Picture in Picture controls, alerts) belongs to SpringBoard.
+        let appIDs = [appID, Self.springboardID]
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            for owner in appIDs {
+                let all = XCUIApplication(bundleIdentifier: owner).descendants(matching: .any)
+                var matches = all.matching(tappable).allElementsBoundByIndex
+                if matches.isEmpty { matches = all.matching(wanted).allElementsBoundByIndex }
+                // A sheet comes after the view it covers in the tree, so the last match on screen
+                // is the one in front: the date in a picker, not the same date in the page below.
+                guard let element = matches.last(where: { UIScreen.main.bounds.contains(center(of: $0.frame)) })
+                else { continue }
+                let center = center(of: settledFrame(of: element))
+                if owner != Self.springboardID, let video = videos.first(where: { $0.frame.contains(center) }) {
+                    throw RunnerError.actionFailed("\(name) is under a floating window (\(video.label))")
+                }
+                // The keyboard lies over the app too: a tap under it would type a key.
+                let keyboard = XCUIApplication(bundleIdentifier: owner).keyboards.firstMatch
+                if element.elementType != .key, keyboard.exists, keyboard.frame.contains(center) {
+                    throw RunnerError.actionFailed("\(name) is under the keyboard")
+                }
+                coordinate(x: center.x, y: center.y, in: appID).tap()
+                return
+            }
+        } while Date() < deadline
+        throw RunnerError.actionFailed("no element \(name) appeared on screen within \(timeout) s")
+    }
+
+    /// The frame once the element stops moving: a view that appears is often still sliding into place.
+    private func settledFrame(of element: XCUIElement, within limit: TimeInterval = 1) -> CGRect {
+        var frame = element.frame
+        let deadline = Date().addingTimeInterval(limit)
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+            let next = element.frame
+            if next == frame { break }
+            frame = next
+        }
+        return frame
+    }
+
+    private func center(of frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.midX, y: frame.midY)
+    }
+
     /// Screen coordinates in points, from the top-left corner.
-    private func coordinate(x: Double, y: Double) -> XCUICoordinate {
-        activeApp()
+    private func coordinate(x: Double, y: Double, in appID: String? = nil) -> XCUICoordinate {
+        XCUIApplication(bundleIdentifier: appID ?? activeAppID())
             .coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             .withOffset(CGVector(dx: x, dy: y))
+    }
+
+    private func statusBarFrame() -> CGRect {
+        let orientation = XCUIDevice.shared.orientation.rawValue
+        if let frame = statusBarFrames[orientation] { return frame }
+        let statusBar = XCUIApplication(bundleIdentifier: Self.springboardID).statusBars.firstMatch
+        guard statusBar.exists else { return .null }  // hidden (full-screen video): ask again later
+        statusBarFrames[orientation] = statusBar.frame
+        return statusBar.frame
+    }
+
+    private func recognizeText(in image: UIImage, accurate: Bool) throws -> [[String: Any]] {
+        guard let cgImage = image.cgImage else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = accurate ? .accurate : .fast
+        request.automaticallyDetectsLanguage = true
+        try VNImageRequestHandler(cgImage: cgImage).perform([request])
+        let screen = UIScreen.main.bounds.size
+        return (request.results ?? []).compactMap { observation in
+            guard let best = observation.topCandidates(1).first else { return nil }
+            // Vision boxes are normalized, with the origin at the bottom left.
+            let box = observation.boundingBox
+            return [
+                "text": best.string,
+                "confidence": best.confidence,
+                "frame": ["x": box.minX * screen.width, "y": (1 - box.maxY) * screen.height,
+                          "width": box.width * screen.width, "height": box.height * screen.height],
+            ]
+        }
     }
 
     private func pointSizedJPEG(_ image: UIImage) -> Data {

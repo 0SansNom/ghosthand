@@ -22,7 +22,7 @@ def _annotate(image: Image.Image, elements: list[Element]) -> None:
     draw = ImageDraw.Draw(image)
     font = ImageFont.load_default(size=11)
     for element in elements:
-        if element.type not in INTERACTIVE:
+        if element.type not in INTERACTIVE and not element.from_screen:
             continue
         color = PALETTE[element.index % len(PALETTE)]
         box = (element.x, element.y, element.x + element.width, element.y + element.height)
