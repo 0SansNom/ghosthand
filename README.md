@@ -2,6 +2,10 @@
 
 Natural-language automation for iOS: an agent (Claude) drives an iOS Simulator or a real iPhone the way a person would.
 
+![Ghosthand's console: a task typed in plain words, the agent's steps as it works on an iPhone simulator, then a step-by-step replay](docs/demo.gif)
+
+*The console turning on dark mode on a simulator (2× speed). [Full-quality video](docs/demo.mp4).*
+
 - **`Runner/`** (Swift): an XCUITest app that runs on the device and serves a small HTTP API: accessibility tree, screenshots, taps, swipes, typing, buttons, app launching.
 - **`ghosthand/`** (Python): drives simulators (`simctl`) and iPhones (`devicectl`), starts and talks to the runner, exposes everything as an **MCP server**, and includes an **autonomous agent** (Claude via the Anthropic API) and a **web console**.
 - **`packages/ghosthand-client/`**: zero-dependency Python SDK to drive the console from pytest or CI.

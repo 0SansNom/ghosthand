@@ -683,6 +683,7 @@ $("task-form").onsubmit = async (e) => {
 function renderRun() {
   const t = state.current; $("run").hidden = !t; if (!t) return;
   const running = RUNNING.includes(t.status), steps = t.steps || [];
+  $("task-form").hidden = running;  // one task at a time: while it runs, its steps get the room
   badge($("run-badge"), t.status);
   $("run-task").textContent = t.task;
   const elapsed = running && t.startedAt ? (Date.now() - t.startedAt) / 1000 : t.seconds;
