@@ -18,6 +18,9 @@ runner_app = typer.Typer(help="Manage the XCUITest runner on the device.", no_ar
 app.add_typer(runner_app, name="runner")
 mcp_app = typer.Typer(help="MCP server for Claude Code and other clients.", no_args_is_help=True)
 app.add_typer(mcp_app, name="mcp")
+bench_app = typer.Typer(help="Benchmark the agent on a simulator, scored by the device's real state.",
+                        no_args_is_help=True)
+app.add_typer(bench_app, name="bench")
 
 DeviceOption = Annotated[
     Optional[str],
@@ -112,6 +115,7 @@ def tree(
     device: DeviceOption = None,
     raw: Annotated[bool, typer.Option(help="Print the raw tree as JSON.")] = False,
     bundle_id: Annotated[Optional[str], typer.Option(help="App to inspect (default: foreground app).")] = None,
+    text: Annotated[bool, typer.Option(help="Add text read off the screen that the tree misses.")] = False,
 ) -> None:
     """Print the visible elements, numbered."""
     dev = _device(device)
@@ -120,7 +124,7 @@ def tree(
     if raw:
         typer.echo(json.dumps(_guard(lambda: dev.client.tree(bundle_id)), indent=2, ensure_ascii=False))
     else:
-        typer.echo(render(_guard(lambda: dev.elements(bundle_id))))
+        typer.echo(render(_guard(lambda: dev.observe(screen_text=text, bundle_id=bundle_id).elements)))
 
 
 @app.command()
@@ -152,6 +156,34 @@ def tap(
         typer.echo(f"Tapped ({x:.0f}, {y:.0f})")
     else:
         _fail("Give either --index N or X Y.")
+
+
+@app.command()
+def diagnose(
+    since: Annotated[float, typer.Option(help="Minutes to look back.")] = 10,
+    app_id: Annotated[Optional[str], typer.Option("--app", help="Only this bundle id; also shows its error logs "
+                                                               "(simulator only).")] = None,
+    device: DeviceOption = None,
+) -> None:
+    """Crash reports, and an app's error logs, from the last minutes."""
+    from datetime import datetime, timedelta, timezone
+
+    from . import diagnostics
+    target = _guard(lambda: resolve_target(device))
+    start = datetime.now(timezone.utc) - timedelta(minutes=since)
+    typer.echo(_guard(lambda: diagnostics.report(target, start, app_id)))
+
+
+@app.command()
+def adjust(
+    index: Annotated[int, typer.Option("--index", "-i", help="Number of a PickerWheel or Slider (see `tree`).")],
+    value: Annotated[str, typer.Argument(help="A wheel's row (e.g. 10), or a slider position from 0 to 1.")],
+    device: DeviceOption = None,
+) -> None:
+    """Set a picker wheel or a slider exactly."""
+    dev = _device(device)
+    element, new = _guard(lambda: dev.adjust_element(index, value))
+    typer.echo(f'Set {element.describe()} to "{new}"')
 
 
 @app.command()
@@ -287,6 +319,8 @@ def run(
     usage = result.usage
     typer.echo(f"{len(result.steps)} steps, {result.seconds}s, tokens: {usage.input_tokens} in "
                f"(+{usage.cache_read_tokens} cached) / {usage.output_tokens} out")
+    for crash in result.crashes:
+        typer.secho(crash, fg=typer.colors.RED)
     typer.echo(f"Trace: {result.trace_dir}")
     if result.status != "success":
         raise typer.Exit(1)
@@ -359,3 +393,112 @@ def mcp_install(
 def _serve_command() -> list[str]:
     uv = shutil.which("uv") or "uv"
     return [uv, "--directory", str(PROJECT_ROOT), "run", "ghosthand", "mcp", "serve"]
+
+
+# --- benchmark -------------------------------------------------------------------------------------------
+
+TaskOption = Annotated[str, typer.Argument(help="Task id (see `ghosthand bench list`).")]
+TokenOption = Annotated[str, typer.Option(help="The run's unique value, for tasks whose prompt holds {token}.")]
+
+
+def _bench_device(selector: str | None):
+    """A simulator only: tasks reset settings and write data, which must never happen on a real iPhone."""
+    dev = _device(selector)
+    if dev.target.kind != "simulator":
+        _fail(f"{dev.target.name} is an iPhone; the benchmark changes the device's settings and data, "
+              "so it only runs on a simulator (pass --device).")
+    return dev
+
+
+def _bench_task(task_id: str):
+    from . import bench
+    try:
+        return bench.select([task_id])[0]
+    except KeyError as error:
+        _fail(str(error.args[0]))
+
+
+@bench_app.command("list")
+def bench_list() -> None:
+    """List the tasks."""
+    from .bench import TASKS
+    for task in TASKS:
+        typer.echo(f"{task.id:<16} {task.prompt}")
+
+
+@bench_app.command("prepare")
+def bench_prepare(task_id: TaskOption, token: TokenOption = "0000", device: DeviceOption = None) -> None:
+    """Put the simulator in the task's starting state (to check a task by hand)."""
+    from .bench import Sim
+    dev, task = _bench_device(device), _bench_task(task_id)
+    sim = Sim(dev.target.udid)
+    for bundle_id in task.apps:
+        sim.terminate(bundle_id)
+    _guard(lambda: task.prepare(sim, token))
+    typer.echo(f"Prepared. Prompt: {task.prompt.format(token=token)}")
+
+
+@bench_app.command("check")
+def bench_check(task_id: TaskOption, token: TokenOption = "0000", device: DeviceOption = None) -> None:
+    """Say whether the simulator is in the task's goal state."""
+    from .bench import Sim
+    dev, task = _bench_device(device), _bench_task(task_id)
+    problem = _guard(lambda: task.check(Sim(dev.target.udid), token))
+    if problem:
+        typer.secho(f"Not reached: {problem}", fg=typer.colors.YELLOW)
+        raise typer.Exit(1)
+    typer.secho("Reached.", fg=typer.colors.GREEN)
+
+
+@bench_app.command("run")
+def bench_run(
+    tasks: Annotated[Optional[list[str]], typer.Argument(help="Task ids (default: all).")] = None,
+    repeat: Annotated[int, typer.Option(help="Runs per task: models vary between attempts.")] = 1,
+    model: Annotated[Optional[str], typer.Option(help="Claude model (default: claude-opus-5-5).")] = None,
+    effort: Annotated[Optional[str], typer.Option(help="low, medium, high… (default: low).")] = None,
+    mode: Annotated[str, typer.Option(help="fast or reliable.")] = "fast",
+    device: DeviceOption = None,
+) -> None:
+    """Run tasks with the agent (needs ANTHROPIC_API_KEY) and score them by the device's state."""
+    from . import bench
+    from .agent import Agent
+    from .llm import DEFAULT_EFFORT, DEFAULT_MODEL, Claude, LLMError
+
+    try:
+        selected = bench.select(tasks)
+    except KeyError as error:
+        _fail(str(error.args[0]))
+    dev = _bench_device(device)
+    try:
+        llm = Claude(model or DEFAULT_MODEL, effort or DEFAULT_EFFORT)
+    except LLMError as error:
+        _fail(str(error))
+    sim = bench.Sim(dev.target.udid)
+    report = bench.Report(bench.started_now(), dev.target.name, f"{llm.model} ({llm.effort})", mode)
+
+    def run_agent(prompt: str, max_steps: int):
+        return Agent(dev, llm, max_steps=max_steps, mode=mode).run(prompt)
+
+    def run_one(task, attempt):
+        typer.echo(f"{task.id} #{attempt}… ", nl=False)
+        return bench.run_task(task, sim, run_agent, lambda: dev.client.press("home"), attempt)
+
+    def show(result):
+        for crash in result.crashes:
+            typer.secho(f"  {crash.splitlines()[0]}", fg=typer.colors.RED)
+        if result.false_success:
+            typer.secho(f"FALSE SUCCESS ({result.detail})", fg=typer.colors.RED, bold=True)
+        elif result.reached:
+            typer.secho(f"reached in {result.steps} steps, {result.seconds}s", fg=typer.colors.GREEN)
+        else:
+            typer.secho(f"not reached: {result.detail} (agent: {result.agent_status})", fg=typer.colors.YELLOW)
+
+    path = bench.run_suite(report, selected, repeat, run_one, show)
+    summary = report.summary()
+    typer.echo(f"\nReached {summary['reached']}/{summary['runs']}, false successes: {summary['false_successes']}, "
+               f"runs with crashes: {summary['runs_with_crashes']}, "
+               f"median {summary['median_steps']} steps / {summary['median_seconds']}s, "
+               f"tokens {summary['input_tokens']} in / {summary['output_tokens']} out")
+    typer.echo(f"Report: {path}")
+    if summary["reached"] < summary["runs"]:
+        raise typer.Exit(1)

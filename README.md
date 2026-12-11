@@ -17,7 +17,7 @@ Natural-language automation for iOS: an agent (Claude) drives an iOS Simulator o
 uv sync
 uv run ghosthand boot "iPhone 17"     # boot a simulator
 uv run ghosthand runner start         # build (first time) and start the runner
-uv run ghosthand tree                 # visible elements, numbered
+uv run ghosthand tree                 # visible elements, numbered (--text: plus text read off the screen)
 uv run ghosthand tap -i 4             # tap element [4]
 uv run ghosthand launch com.apple.Preferences
 uv run ghosthand swipe up
@@ -68,6 +68,9 @@ The runner starts on the first call. No API key is needed: Claude Code does the 
 |---|---|
 | `ios_observe` | numbered element list + annotated screenshot (scaled to points) |
 | `ios_tap` | tap by `index` or `x`/`y`, long press with `hold_seconds` |
+| `ios_tap_sequence` | several taps in one call, each waiting for its target: for controls that vanish within seconds |
+| `ios_adjust` | set a picker wheel (time, date, list) to a row, or a slider to a position from 0 to 1 |
+| `ios_diagnose` | crash reports of the last minutes, and an app's error logs (simulator) |
 | `ios_swipe` | a direction, or start and end points |
 | `ios_type` | type into the focused field |
 | `ios_press` | Home button |
@@ -78,6 +81,11 @@ The runner starts on the first call. No API key is needed: Claude Code does the 
 | `ios_run_task` / `ios_task_status` / `ios_task_cancel` | hand a whole task to the built-in agent |
 
 Each action returns the refreshed element list, saving a round trip.
+
+The list also holds text that the accessibility tree misses (web content, text drawn in images or custom views),
+read off the screen by the device with Apple's Vision framework (about 0.3 s) and marked `(read from screen)`.
+Text the tree already shows is left out, even when the reading differs slightly ("5 h" for "5 heures", an icon
+read as a letter). Such text is tapped where it was read.
 An `index` always refers to the **latest** observation returned to the model.
 
 ## Autonomous agent
@@ -90,7 +98,7 @@ uv run ghosthand traces                  # recent runs
 
 Each step is **one independent request** to the model: the task, a text journal of previous steps and the current
 screen (numbered elements + annotated screenshot). The model answers with **exactly one action**
-(`tap_element`, `tap_point`, `long_press_element`, `swipe`, `swipe_points`, `type_text`, `press_home`,
+(`tap_element`, `tap_point`, `tap_sequence`, `adjust`, `long_press_element`, `swipe`, `swipe_points`, `type_text`, `press_home`,
 `launch_app`, `open_url`, `wait` or `finish`) and a one-sentence reason.
 
 - Old screenshots are never resent: only the text journal grows, so the cost per step stays flat.
@@ -123,7 +131,32 @@ its target in the meantime. Right before tapping, the screen is read again:
   not tapped at all (and reported to the model) if it is gone;
 - a point tap aimed at a labeled element is cancelled if a different element is now under that point.
 
+- an element under the keyboard or a Picture in Picture video is listed as `(covered by …)` and never tapped: the
+  tap would type a key or hit the video. The video's real position comes from SpringBoard; the app playing it
+  reports a wrong one.
+
 The same check applies to `ios_tap` in the MCP server.
+
+### Tap sequences
+
+Video player controls and some menus disappear before the next turn. `tap_sequence` sends several taps in one
+request; the runner performs them on the device, and a step given by label waits (up to 3 s) for that element to
+appear after the previous tap, then for it to stop moving. When several elements carry the label, the one in front
+(a sheet over its page) is tapped. A failing step stops the sequence and reports which steps were done. A step
+given by index is found again on the screen just before the sequence starts, as a single tap is, in case it moved.
+A sequence has at most 6 steps.
+
+### Landscape
+
+Apps that turn with the device work in landscape: the element list, screenshots and text read off the screen all
+follow the app's orientation. The home screen stays in portrait on an iPhone. In landscape, Safari never tells
+XCUITest that its animations are over, so each action there waits about a minute before going ahead.
+
+### Wheels and sliders
+
+A swipe sets a picker wheel or a slider only by luck. `adjust` sets them exactly with XCUITest: a wheel to one of
+its rows (`"10"` on an hour wheel; a wrong value is answered with the list of rows), a slider to a position from
+0 to 1. On the command line: `ghosthand adjust -i 7 0.5`.
 
 **Traces**: `~/.ghosthand/traces/<id>/` holds `run.json` (task, mode, plan, status, summary, duration, tokens),
 `steps.jsonl` (one line per step, with checks) and `step-NNN.jpg` (the screen the model saw).
@@ -131,6 +164,53 @@ The same check applies to `ios_tap` in the MCP server.
 From an MCP client: `ios_run_task` starts the agent in the background, `ios_task_status` follows it and
 `ios_task_cancel` stops it. The API key must then be in the MCP server's environment
 (`claude mcp add … -e ANTHROPIC_API_KEY=…`).
+
+## Diagnostics
+
+```bash
+uv run ghosthand diagnose                         # crashes of the last 10 minutes
+uv run ghosthand diagnose --app com.example.app --since 30
+```
+
+When an app closes by itself or misbehaves, `diagnose` (MCP: `ios_diagnose`) reports:
+
+- **crashes**, read from the same reports Xcode uses: the exception and the top of the crashed thread, with the
+  path of the full report. On a simulator they come from `~/Library/Logs/DiagnosticReports`; on an iPhone, from the
+  device through `devicectl` (copies kept in `~/.ghosthand/crashes/`). A report is written 2 to 3 s after a crash.
+- **error logs** of the app (`--app`): its errors and faults in the unified log, each message once with its count,
+  the app's own subsystem first. Simulator only: iOS lets only root read an iPhone's logs.
+
+Crashes of installed apps are detailed; system services, which crash on their own (a simulator's
+`intelligencetasksd` several times an hour), are summed up in one line. With several simulators booted, each sees
+only its own crashes.
+
+The agent notices a crash as it happens: when the app gives way to the home screen without Home being pressed, it
+waits for the report (up to 4 s) and its journal reads `com.example.app CRASHED: EXC_BAD_ACCESS (SIGSEGV) in
+<first frame in the app's code>`, so it does not relaunch blindly. Every run also lists the app crashes reported
+while it ran (`crashes` in `run.json`), and the benchmark counts runs with crashes.
+
+## Benchmark
+
+```bash
+uv run ghosthand bench list                      # the tasks
+uv run ghosthand bench run --repeat 3            # every task, 3 attempts each (needs ANTHROPIC_API_KEY)
+uv run ghosthand bench run dark-mode new-contact --mode reliable
+```
+
+Each task puts a **simulator** in a known state, hands its prompt to the agent, then reads the device's real state
+to score it: `simctl ui` (appearance, text size, contrast) and the apps' own databases (Contacts, Calendar,
+Safari history). No model judges the result. Prompts carry a value unique to each run, so earlier runs never count.
+
+The agent's own verdict is recorded next to the device's. A **false success**, where the agent reports success and
+the device disagrees, is counted separately: it is the failure that matters most. Reports, with steps, time and
+tokens per run, are written to `~/.ghosthand/bench/` after each run. A run that breaks (the agent, a check) is
+recorded as an error and the benchmark goes on, so the runs already done are never lost.
+
+On a fresh simulator, an app's first launch shows screens that later launches do not (Calendar's welcome page,
+permission prompts). To compare runs, open each app once first, or compare runs made on the same simulator.
+
+The benchmark refuses real iPhones, since it changes settings and data. To check a task by hand, without a model:
+`bench prepare <task>`, do it yourself, then `bench check <task>`.
 
 ## Web console
 
@@ -180,8 +260,11 @@ Every request must send `Authorization: Bearer <token>`. `runner start` creates 
 | `GET /health` | status, current app, whether the iPhone is locked |
 | `GET /screen` | size in points, scale, orientation |
 | `GET /screenshot?format=jpeg` | full-resolution PNG, or a point-sized JPEG |
+| `GET /text?level=fast` | text read off the screen (Vision, accurate unless `fast`), in points; status bar excluded |
 | `GET /tree?bundleId=&maxDepth=` | raw accessibility tree of the foreground app (+ system alerts) |
 | `POST /tap` `{x, y, duration?}` | tap or long press, in points |
+| `POST /sequence` `{steps: [{x, y} \| {label?, identifier?}], timeout?}` | taps in a row; a labeled step waits for its element |
+| `POST /adjust` `{x, y, value}` | set the picker wheel (`value`: a row) or slider (`value`: 0 to 1) at a point |
 | `POST /swipe` `{fromX, fromY, toX, toY, duration?}` | swipe |
 | `POST /type` `{text}` | type into the focused field |
 | `POST /press` `{button}` | `home` (`volumeUp`/`volumeDown` on an iPhone) |

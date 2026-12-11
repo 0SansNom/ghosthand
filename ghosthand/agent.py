@@ -3,19 +3,19 @@ import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from . import observe
+from . import diagnostics, observe
 from .device import LOCKED_MESSAGE, Device, DeviceError
 from .errors import GhosthandError
 from .llm import Decision, DecisionMaker, Usage
 from .planning import Checkpoint, make_plan, plan_to_dicts, render_plan, verify
-from .targeting import element_at, moved, point_changed, relocate
+from .targeting import adjust_value, covered_error, element_at, moved, point_changed, relocate, sequence_steps
 from .targets import list_apps
 from .paths import TRACES_DIR
-from .tree import Element, flatten, render
+from .tree import Element, render
 
 SYSTEM = """\
 You operate an iOS device to complete a task for the user, the way a careful person would.
@@ -27,6 +27,8 @@ per turn.
 How the device works:
 - Prefer tap_element with an index from the current list. Use tap_point only for things missing from the \
 list; screenshot pixels are screen points, so a position read off the screenshot is a valid tap position.
+- Controls that vanish after a few seconds (video player controls, some menus) can be gone by your next \
+turn: use tap_sequence to tap what is visible and then, by its exact label, what it reveals.
 - To type, tap the text field first; it must show as focused before type_text.
 - iOS has no back button: tap the back button at the top left of the screen, or swipe_points from \
 (2, mid-height) to (250, mid-height).
@@ -76,6 +78,20 @@ TOOLS = [
           {"index": {"type": "integer"}, "reason": REASON}),
     _tool("tap_point", "Tap a screen position in points (top-left origin).",
           {"x": {"type": "number"}, "y": {"type": "number"}, "reason": REASON}),
+    _tool("tap_sequence",
+          "Tap several elements (at most 6) in a row within this turn, for controls that disappear quickly. Each step is "
+          "either an index from the current list (label \"\") or the exact label of an element that appears "
+          "after the previous step (index -1); the device waits up to 3 s for it.",
+          {"steps": {"type": "array", "items": {
+              "type": "object",
+              "properties": {"index": {"type": "integer"}, "label": {"type": "string"}},
+              "required": ["index", "label"], "additionalProperties": False}},
+           "reason": REASON}),
+    _tool("adjust",
+          "Set a picker wheel (time, date, list) to one of its rows, or a slider to a position: exact, where "
+          "swiping is not. For a wheel, value is a row as the wheel shows it (\"10\" on an hour wheel; an error "
+          "lists the rows); for a slider, a number from 0 (left) to 1 (right).",
+          {"index": {"type": "integer"}, "value": {"type": "string"}, "reason": REASON}),
     _tool("long_press_element", "Press and hold an element, e.g. to open a context menu.",
           {"index": {"type": "integer"}, "seconds": {"type": "number", "description": "Usually 1.0."},
            "reason": REASON}),
@@ -111,6 +127,11 @@ MAX_FINAL_REJECTIONS = 2
 
 SETTLE_SECONDS = 0.6
 MAX_SILENT_TURNS = 3
+HOME_SCREEN = "com.apple.springboard"
+# Closes to the home screen when dismissed: no crash to look for.
+SPOTLIGHT = "com.apple.Spotlight"
+# iOS writes a crash report 2 to 3 s after the crash.
+CRASH_REPORT_WAIT = 4.0
 
 
 @dataclass
@@ -140,6 +161,7 @@ class RunResult:
     seconds: float = 0.0
     mode: str = "fast"
     plan: list[dict] = field(default_factory=list)
+    crashes: list[str] = field(default_factory=list)  # app crashes reported during the run
 
 
 class Trace:
@@ -186,7 +208,7 @@ class Agent:
         trace = Trace(self.traces_dir, run_id)
         result = RunResult(run_id=run_id, task=task, status="error", summary="", trace_dir=str(trace.dir),
                            mode=self.mode)
-        started = time.monotonic()
+        started, started_at = time.monotonic(), datetime.now(timezone.utc)
         meta = {"run_id": run_id, "task": task, "model": self.model_name, "mode": self.mode,
                 "device": self.device.target.name,
                 "udid": self.device.target.udid, "started_at": datetime.now().isoformat(timespec="seconds"),
@@ -199,10 +221,37 @@ class Agent:
             result.status, result.summary = "error", str(error)
         finally:
             result.seconds = round(time.monotonic() - started, 1)
+            result.crashes = self._crashes(started_at)
             trace.write_run({**meta, "status": result.status, "summary": result.summary, "plan": result.plan,
+                             "crashes": result.crashes,
                              "steps": len(result.steps), "seconds": result.seconds, "usage": asdict(result.usage),
                              "finished_at": datetime.now().isoformat(timespec="seconds")})
         return result
+
+    def _crashes(self, since: datetime) -> list[str]:
+        """Crash reports written since the run began. A crash in the last second or two may not be written yet."""
+        try:
+            return [crash.describe() for crash in diagnostics.crashes(self.device.target, since, apps_only=True)]
+        except GhosthandError:
+            return []  # diagnostics are a bonus: never fail a run over them
+
+    def _closed_note(self, bundle_id: str, since: datetime) -> str:
+        """What the journal says when `bundle_id` left the screen by itself: its crash, if one is reported."""
+        deadline = time.monotonic() + CRASH_REPORT_WAIT
+        while True:
+            try:
+                found = diagnostics.crashes(self.device.target, since, bundle_id)
+            except GhosthandError:
+                found = []
+            if found or time.monotonic() >= deadline or self.cancel.is_set():
+                break
+            time.sleep(0.5)
+        if not found:
+            return f"{bundle_id} closed by itself (no crash report); the home screen is showing"
+        crash = found[-1]
+        where = f" in {crash.culprit}" if crash.culprit else ""
+        return (f"{bundle_id} CRASHED: {crash.reason}{where}. Relaunching may crash again; if it does, finish "
+                "and report the crash")
 
     def _loop(self, task: str, trace: Trace, result: RunResult) -> None:
         reliable = self.mode == "reliable"
@@ -212,7 +261,7 @@ class Agent:
         journal: list[str] = []
         plan: list[Checkpoint] = []
         previous_listing = None
-        last_action = None
+        previous_app, last_action, action_started = None, None, datetime.now(timezone.utc)
         silent_turns = 0
         final_rejections = 0
 
@@ -224,7 +273,11 @@ class Agent:
             app, elements, listing, jpeg = self._observe()
             if previous_listing == listing and last_action not in (None, "wait", "checkpoint_done", "replan"):
                 journal[-1] += " (the screen did not change)"
-            previous_listing = listing
+            # An app that gives way to the home screen unasked has usually crashed.
+            if (app == HOME_SCREEN and previous_app not in (None, HOME_SCREEN, SPOTLIGHT)
+                    and last_action != "press_home"):
+                journal[-1] += f" — then {self._closed_note(previous_app, action_started)}"
+            previous_listing, previous_app = listing, app
             if reliable and not plan:
                 plan = self._plan(task, apps, journal, listing, jpeg, result)
 
@@ -284,6 +337,7 @@ class Agent:
                 last_action = decision.tool
                 continue
 
+            action_started = datetime.now(timezone.utc)
             ok, outcome = self._execute(decision, elements)
             record(outcome, ok)
             journal.append(f"Step {number}: {_describe_call(decision)} -> {outcome}")
@@ -321,14 +375,12 @@ class Agent:
                 {"claim": f"checkpoint {index}", "verified": check.verified, "reason": check.reason})
 
     def _observe(self) -> tuple[str, list[Element], str, bytes]:
-        client = self.device.client
-        tree = client.tree()
-        if tree.get("locked"):
+        seen = self.device.observe()
+        if seen.tree.get("locked"):
             raise DeviceError(LOCKED_MESSAGE)
-        screen = client.screen()
-        elements = flatten(tree, screen["width"], screen["height"])
-        jpeg = observe.prepare(client.screenshot(fast=True), screen["width"], screen["height"], elements)
-        return tree.get("bundleId", "?"), elements, render(elements), jpeg
+        width, height = seen.screen["width"], seen.screen["height"]
+        jpeg = observe.prepare(self.device.client.screenshot(fast=True), width, height, seen.elements)
+        return seen.tree.get("bundleId", "?"), seen.elements, render(seen.elements), jpeg
 
     def _apps_block(self) -> str:
         try:
@@ -353,6 +405,8 @@ class Agent:
                     current = relocate(target, self.device.elements())
                     if current is None:
                         return False, f"error: {target.describe()} is no longer on screen; nothing was tapped"
+                    if error := covered_error(current):
+                        return False, f"error: {error}"
                     client.tap(*current.center, hold)
                     outcome = f"ok ({target.describe()})"
                     if moved(target, current):
@@ -367,6 +421,25 @@ class Agent:
                                        f"now {now}; nothing was tapped")
                     client.tap(x, y)
                     outcome = "ok"
+                case "tap_sequence":
+                    try:
+                        steps = sequence_steps(args["steps"], elements, self.device.elements)
+                    except ValueError as error:
+                        return False, f"error: {error}; nothing was tapped"
+                    client.sequence(steps)
+                    outcome = f"ok ({len(steps)} taps)"
+                case "adjust":
+                    index = int(args["index"])
+                    if not 0 <= index < len(elements):
+                        return False, f"error: no element [{index}] on this screen"
+                    target = elements[index]
+                    current = relocate(target, self.device.elements())
+                    if current is None:
+                        return False, f"error: {target.describe()} is no longer on screen; nothing was changed"
+                    if error := covered_error(current):
+                        return False, f"error: {error}"
+                    value = client.adjust(*current.center, adjust_value(current, args["value"]))
+                    outcome = f'ok ({target.describe()} is now "{value}")'
                 case "swipe":
                     self.device.swipe_direction(args["direction"])
                     outcome = "ok"

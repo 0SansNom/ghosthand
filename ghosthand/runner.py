@@ -71,11 +71,26 @@ class RunnerClient:
             params["bundleId"] = bundle_id
         return self._request("GET", "/tree", params=params).json()
 
+    def text(self, accurate: bool = True) -> list[dict]:
+        """Text read off the screen by the device (Vision): `{text, confidence, frame}`, in points."""
+        params = None if accurate else {"level": "fast"}
+        return self._request("GET", "/text", params=params).json()["texts"]
+
     def tap(self, x: float, y: float, duration: float | None = None) -> None:
         body = {"x": float(x), "y": float(y)}
         if duration:
             body["duration"] = float(duration)
         self._post("/tap", **body)
+
+    def sequence(self, steps: list[dict], timeout: float = 3.0) -> None:
+        """Tap several things in one request; see `targeting.sequence_steps`."""
+        # Each step may wait `timeout` for its element, then for the app to settle after the tap.
+        self._request("POST", "/sequence", json={"steps": steps, "timeout": float(timeout)},
+                      timeout=30 + len(steps) * (timeout + 5))
+
+    def adjust(self, x: float, y: float, value: str | float) -> str:
+        """Set the picker wheel (to one of its rows) or slider (0 to 1) at a point; returns its new value."""
+        return self._post("/adjust", x=float(x), y=float(y), value=value)["value"]
 
     def swipe(self, from_x: float, from_y: float, to_x: float, to_y: float, duration: float = 0.3) -> None:
         self._post("/swipe", fromX=float(from_x), fromY=float(from_y), toX=float(to_x), toY=float(to_y),

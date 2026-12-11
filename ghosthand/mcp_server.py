@@ -5,14 +5,15 @@ from typing import Literal
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pydantic import BaseModel
 
 from . import observe, runner, simctl
 from .errors import GhosthandError
 from .device import LOCKED_MESSAGE, Device
 from .targets import list_apps, list_targets, resolve_target
-from .targeting import element_at, moved, point_changed, relocate
+from .targeting import adjust_value, covered_error, element_at, moved, point_changed, relocate, sequence_steps
 from .tasks import Task, TaskManager
-from .tree import Element, flatten, render
+from .tree import Element, render
 
 INSTRUCTIONS = """\
 Drive an iOS Simulator or a real iPhone like a person would.
@@ -52,10 +53,9 @@ def _call(action):
         raise ToolError(str(error)) from error
 
 
-def _snapshot(dev: Device) -> tuple[str, list[Element]]:
-    tree = _call(lambda: dev.client.tree())
-    screen = _call(dev.client.screen)
-    elements = flatten(tree, screen["width"], screen["height"])
+def _snapshot(dev: Device, screen_text: bool = True) -> tuple[str, list[Element]]:
+    seen = _call(lambda: dev.observe(screen_text=screen_text))
+    tree, screen, elements = seen.tree, seen.screen, seen.elements
     _last_elements[dev.target.udid] = elements
     orientation = screen["orientation"]
     if orientation == "unknown":  # XCUIDevice often doesn't report it
@@ -98,16 +98,19 @@ def ios_boot(device: str) -> str:
 
 
 @server.tool(annotations=READ_ONLY, structured_output=False)
-def ios_observe(screenshot: bool = True, annotate: bool = True, device: str | None = None) -> list:
+def ios_observe(screenshot: bool = True, annotate: bool = True, read_text: bool = True,
+                device: str | None = None) -> list:
     """See the screen: numbered list of visible elements, plus a screenshot.
 
     Args:
         screenshot: Include a screenshot (scaled to points, so pixel = tap coordinate).
         annotate: Draw element indexes on the screenshot.
+        read_text: Also list text read off the screen that the accessibility tree misses (web content,
+            custom-drawn views), marked "read from screen". About 0.3 s more.
         device: Simulator name or UDID; defaults to the only booted one.
     """
     dev = _device(device)
-    listing, elements = _snapshot(dev)
+    listing, elements = _snapshot(dev, screen_text=read_text)
     if not screenshot:
         return [listing]
     screen = _call(dev.client.screen)
@@ -139,6 +142,8 @@ def ios_tap(index: int | None = None, x: float | None = None, y: float | None = 
         current = relocate(element, _call(dev.elements))
         if current is None:
             raise ToolError(f"{element.describe()} is no longer on screen; nothing was tapped. Call ios_observe.")
+        if error := covered_error(current):
+            raise ToolError(f"{error}.")
         _call(lambda: dev.client.tap(*current.center, hold))
         note = " (it had moved; tapped its new position)" if moved(element, current) else ""
         return _after_action(dev, f"Tapped {element.describe()}{note}")
@@ -151,6 +156,82 @@ def ios_tap(index: int | None = None, x: float | None = None, y: float | None = 
                         "nothing was tapped. Call ios_observe.")
     _call(lambda: dev.client.tap(x, y, hold))
     return _after_action(dev, f"Tapped ({x:.0f}, {y:.0f})")
+
+
+@server.tool(structured_output=False)
+def ios_adjust(index: int, value: str, device: str | None = None) -> str:
+    """Set a picker wheel (time, date, list) to one of its rows, or a slider to a position. Exact, where
+    swiping a wheel or slider lands on a value only by luck.
+
+    Args:
+        index: Element index of a PickerWheel or Slider from the latest observation.
+        value: For a wheel, a row as the wheel shows it ("10" on an hour wheel; an error lists the rows).
+            For a slider, a number from 0 (left) to 1 (right).
+        device: Simulator name or UDID.
+    """
+    dev = _device(device)
+    elements = _last_elements.get(dev.target.udid) or _snapshot(dev)[1]
+    if not 0 <= index < len(elements):
+        raise ToolError(f"No element [{index}] in the latest observation ({len(elements)} elements). "
+                        "Call ios_observe.")
+    element = elements[index]
+    current = relocate(element, _call(dev.elements))
+    if current is None:
+        raise ToolError(f"{element.describe()} is no longer on screen; nothing was changed. Call ios_observe.")
+    if error := covered_error(current):
+        raise ToolError(f"{error}.")
+    try:
+        target = adjust_value(current, value)
+    except ValueError as error:
+        raise ToolError(f"{error}.") from error
+    new = _call(lambda: dev.client.adjust(*current.center, target))
+    return _after_action(dev, f'Set {element.describe()} to "{new}"')
+
+
+@server.tool(structured_output=False)
+def ios_diagnose(since_minutes: float = 10, bundle_id: str | None = None, device: str | None = None) -> str:
+    """What went wrong inside apps: crash reports (exception and top of the crashed thread), and with
+    bundle_id that app's error and fault logs. Call it when an app closes by itself or misbehaves.
+
+    Args:
+        since_minutes: How far back to look.
+        bundle_id: Only this app's crashes, plus its error logs (simulator only: iOS lets only root read
+            an iPhone's logs).
+        device: Simulator name or UDID.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from . import diagnostics
+    target = _call(lambda: resolve_target(device))  # no runner needed: reports and logs live outside the app
+    start = datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
+    return _call(lambda: diagnostics.report(target, start, bundle_id))
+
+
+class SequenceStep(BaseModel):
+    """An element of the latest observation (`index`), or one that appears after the previous step (`label`)."""
+    index: int | None = None
+    label: str | None = None
+
+
+@server.tool(structured_output=False)
+def ios_tap_sequence(steps: list[SequenceStep], device: str | None = None) -> str:
+    """Tap several elements in a row in one call (at most 6), for controls that disappear within
+    seconds (video player controls, menus): there is no round trip between taps.
+
+    Args:
+        steps: Each step is {"index": n} for an element of the latest observation, or {"label": "..."}
+            for an element that appears after the previous step; the device waits up to 3 s for it.
+        device: Simulator name or UDID.
+    """
+    dev = _device(device)
+    elements = _last_elements.get(dev.target.udid) or _snapshot(dev)[1]
+    try:
+        runner_steps = sequence_steps([step.model_dump() for step in steps], elements,
+                                      lambda: _call(dev.elements))
+    except ValueError as error:
+        raise ToolError(f"{error}; nothing was tapped.") from error
+    _call(lambda: dev.client.sequence(runner_steps))
+    return _after_action(dev, f"Tapped {len(runner_steps)} times")
 
 
 @server.tool(structured_output=False)
