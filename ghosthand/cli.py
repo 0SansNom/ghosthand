@@ -177,7 +177,7 @@ def diagnose(
 @app.command()
 def adjust(
     index: Annotated[int, typer.Option("--index", "-i", help="Number of a PickerWheel or Slider (see `tree`).")],
-    value: Annotated[str, typer.Argument(help="A wheel's row (e.g. 10), or a slider position from 0 to 1.")],
+    value: Annotated[str, typer.Argument(help="A wheel's row, or its number (7 for \"7 minutes\"), or a slider position from 0 to 1.")],
     device: DeviceOption = None,
 ) -> None:
     """Set a picker wheel or a slider exactly."""

@@ -13,6 +13,7 @@ import httpx
 
 from . import physical
 from .errors import GhosthandError
+from .targeting import pick_row
 from .paths import DERIVED_DATA, RUNNER_PROJECT, RUNNERS_DIR
 from .targets import Target, list_apps
 
@@ -89,8 +90,18 @@ class RunnerClient:
                       timeout=30 + len(steps) * (timeout + 5))
 
     def adjust(self, x: float, y: float, value: str | float) -> str:
-        """Set the picker wheel (to one of its rows) or slider (0 to 1) at a point; returns its new value."""
-        return self._post("/adjust", x=float(x), y=float(y), value=value)["value"]
+        """Set the picker wheel or slider (0 to 1) at a point; returns its new value. A wheel takes one of its
+        rows, or what is enough to find it in any language: "7" for "7 minutes" (see `pick_row`)."""
+        answer = self._post("/adjust", x=float(x), y=float(y), value=value)
+        if answer.get("ok") is False and "rows" in answer:  # not a row: the runner sends them all
+            try:
+                row = pick_row(str(value), answer["rows"])
+            except ValueError as error:
+                raise RunnerError(str(error)) from error
+            answer = self._post("/adjust", x=float(x), y=float(y), value=row)
+            if answer.get("ok") is False:
+                raise RunnerError(f'the wheel did not take its own row "{row}"')
+        return answer["value"]
 
     def swipe(self, from_x: float, from_y: float, to_x: float, to_y: float, duration: float = 0.3) -> None:
         self._post("/swipe", fromX=float(from_x), fromY=float(from_y), toX=float(to_x), toY=float(to_y),

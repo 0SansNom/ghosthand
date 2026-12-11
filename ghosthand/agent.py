@@ -89,8 +89,8 @@ TOOLS = [
            "reason": REASON}),
     _tool("adjust",
           "Set a picker wheel (time, date, list) to one of its rows, or a slider to a position: exact, where "
-          "swiping is not. For a wheel, value is a row as the wheel shows it (\"10\" on an hour wheel; an error "
-          "lists the rows); for a slider, a number from 0 (left) to 1 (right).",
+          "swiping is not. For a wheel, value is its row, or a number or the start of it (\"7\" for \"7 minutes\", "
+          "\"dec\" for \"December\"); an error lists the rows. For a slider, a number from 0 (left) to 1 (right).",
           {"index": {"type": "integer"}, "value": {"type": "string"}, "reason": REASON}),
     _tool("long_press_element", "Press and hold an element, e.g. to open a context menu.",
           {"index": {"type": "integer"}, "seconds": {"type": "number", "description": "Usually 1.0."},

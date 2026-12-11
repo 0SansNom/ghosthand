@@ -165,7 +165,8 @@ def ios_adjust(index: int, value: str, device: str | None = None) -> str:
 
     Args:
         index: Element index of a PickerWheel or Slider from the latest observation.
-        value: For a wheel, a row as the wheel shows it ("10" on an hour wheel; an error lists the rows).
+        value: For a wheel, its row, or a number or the start of it ("7" for "7 minutes", "dec" for
+            "December"), in any language; an error lists the rows.
             For a slider, a number from 0 (left) to 1 (right).
         device: Simulator name or UDID.
     """
