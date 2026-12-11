@@ -8,19 +8,32 @@ Natural-language automation for iOS: an agent (Claude) drives an iOS Simulator o
 
 ## Requirements
 
-- macOS with Xcode (tested with Xcode 27.1) and an iOS Simulator runtime (`xcodebuild -downloadPlatform iOS`)
-- [uv](https://docs.astral.sh/uv/) (`brew install uv`)
+- A Mac with **Xcode** (tested with Xcode 27.2), opened once so it finishes installing.
+- **uv** (`brew install uv`, or see [docs.astral.sh/uv](https://docs.astral.sh/uv/)).
+- **A device**: an iPhone with a cable, or an iOS Simulator (Xcode > Settings > Components > iOS, or
+  `xcodebuild -downloadPlatform iOS`; several GB).
+- **For the agent only**: an Anthropic API key (console.anthropic.com > API keys). Not needed with Claude Code (MCP).
 
 ## Quick start
 
+Install once:
+
 ```bash
-uv tool install git+https://github.com/0SansNom/ghosthand   # once: `ghosthand` from any folder
+uv tool install git+https://github.com/0SansNom/ghosthand
+```
+
+Then, from any folder:
+
+```bash
 ghosthand start
 ```
 
+If the shell says `ghosthand: command not found`, run `uv tool update-shell` and open a new terminal. To update:
+`uv tool upgrade ghosthand`.
+
 From a clone, `uv tool install .` does the same, and `uv run ghosthand start` works without installing. The installed
-command carries the runner's sources and builds it on first use; `uv tool upgrade ghosthand` updates it, and the
-runner is rebuilt once after an update. `ghosthand mcp install` registers the installed command with Claude Code.
+command carries the runner's sources and builds it on first use (a few minutes), and rebuilds it once after an
+update. `ghosthand mcp install` registers the installed command with Claude Code.
 
 One command checks Xcode, picks the device (your iPhone, or a booted simulator, else it boots one), starts
 Ghosthand on it, asks for an Anthropic API key if there is none, and opens the console. Whatever it cannot do
@@ -35,6 +48,9 @@ file: `ghosthand key set` (hidden prompt), `ghosthand key status`, `ghosthand ke
 `ANTHROPIC_API_KEY` still takes precedence, for scripts and CI.
 
 ## Getting started, step by step
+
+The examples below run from a clone (`uv run ghosthand …`). With the installed command, write `ghosthand …` instead,
+and skip `uv sync`.
 
 ```bash
 uv sync
@@ -61,6 +77,10 @@ One-time setup:
 3. **Developer Mode**: Settings > Privacy & Security > Developer Mode (requires a restart).
 4. **Auto-Lock**: Settings > Display & Brightness > Auto-Lock > **Never** while automating.
    A locked iPhone cannot be driven; the agent stops with a clear message.
+5. **Face ID**: each time the runner starts, iOS asks for Face ID (or your code) to allow automation. Keep the iPhone
+   unlocked and in hand, and accept.
+
+`ghosthand start` checks steps 1 and 3 and says what is missing. By hand:
 
 ```bash
 uv run ghosthand devices                          # the iPhone must be "reachable"
@@ -81,7 +101,8 @@ How it works:
 ## With Claude Code (MCP)
 
 ```bash
-uv run ghosthand mcp install            # = claude mcp add --scope user ghosthand -- uv --directory <here> run ghosthand mcp serve
+ghosthand mcp install                   # installed: = claude mcp add --scope user ghosthand -- <path>/ghosthand mcp serve
+uv run ghosthand mcp install            # from a clone: = … -- uv --directory <here> run ghosthand mcp serve
 ```
 
 Restart Claude Code, then ask for example: *"On the simulator, open Settings and turn on dark mode."*
