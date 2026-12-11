@@ -6,7 +6,8 @@ Each client keeps its servers in its own file and format. Editing them follows t
   the command says what to add by hand instead;
 - the previous file is kept next to it as `<name>.bak` before any change.
 
-Claude Code is set up through its own CLI (`claude mcp add`), which knows its scopes.
+Claude Code and the Antigravity CLI are set up through their own commands (`claude mcp add`, `agy mcp add`),
+which know their files; their state is read from those files.
 """
 
 import json
@@ -34,12 +35,18 @@ class Client:
     name: str
     path: Callable[[], Path | None]  # its config file; None for Claude Code (set up through its CLI)
     detect: Callable[[], bool]
-    style: str  # "mcpServers" | "vscode" | "codex" | "claude-cli"
+    style: str  # "mcpServers" | "vscode" | "codex" | "claude-cli" | "agy-cli"
     restart: str
 
 
 def _home() -> Path:
     return Path(os.environ.get("HOME", str(Path.home())))
+
+
+def _agy() -> str | None:
+    """The Antigravity CLI: on the PATH once `agy install` ran, else where its installer puts it."""
+    found = shutil.which("agy") or _home() / ".gemini" / "bin" / "agy"
+    return str(found) if Path(found).is_file() else None
 
 
 def _support(*parts: str) -> Path:
@@ -58,9 +65,8 @@ CLIENTS = [
            lambda: _support("Code", "User").is_dir(), "vscode", "Run “MCP: List Servers” and start ghosthand."),
     Client("windsurf", "Windsurf", lambda: _home() / ".codeium" / "windsurf" / "mcp_config.json",
            lambda: (_home() / ".codeium" / "windsurf").is_dir(), "mcpServers", "Refresh the MCP servers in Windsurf."),
-    Client("gemini", "Gemini CLI", lambda: _home() / ".gemini" / "settings.json",
-           lambda: (_home() / ".gemini").is_dir() or shutil.which("gemini") is not None, "mcpServers",
-           "Start a new Gemini CLI session."),
+    Client("antigravity", "Antigravity CLI", lambda: _home() / ".gemini" / "config" / "mcp_config.json",
+           lambda: _agy() is not None, "agy-cli", "Start a new agy session."),
     Client("codex", "Codex", lambda: _home() / ".codex" / "config.toml",
            lambda: (_home() / ".codex").is_dir() or shutil.which("codex") is not None, "codex",
            "Start a new Codex session."),
@@ -138,6 +144,8 @@ def status(c: Client, command: list[str]) -> str:
         return f"unreadable: {error}"
     if current is None:
         return "not set up"
+    if current.get("disabled"):
+        return "disabled"
     same = current.get("command") == command[0] and list(current.get("args", [])) == command[1:]
     return "set up" if same else "outdated"
 
@@ -149,6 +157,8 @@ def _current(c: Client) -> dict | None:
     path = c.path()
     if c.style == "codex":
         return _read_toml(path)[1].get("mcp_servers", {}).get(NAME)
+    if c.style == "agy-cli":
+        return _read_json(path).get("mcpServers", {}).get(NAME)
     return _read_json(path).get(_servers_key(c.style), {}).get(NAME)
 
 
@@ -159,7 +169,10 @@ def add(c: Client, command: list[str], scope: str = "user") -> str:
         raise ClientError(f"{state[len('unreadable: '):]}. Add this by hand:\n{manual(c, command)}")
     if state == "set up":
         return "already set up"
-    if c.style == "claude-cli":
+    if c.style == "agy-cli":
+        _run_agy(["mcp", "add", NAME, "--", *command])  # adds or updates; also turns a disabled entry back on
+        _run_agy(["mcp", "enable", NAME])
+    elif c.style == "claude-cli":
         if state == "outdated":
             subprocess.run(["claude", "mcp", "remove", NAME, "--scope", scope], capture_output=True)
         result = subprocess.run(["claude", "mcp", "add", "--scope", scope, NAME, "--", *command],
@@ -179,13 +192,18 @@ def add(c: Client, command: list[str], scope: str = "user") -> str:
         data = _read_json(path)
         data.setdefault(_servers_key(c.style), {})[NAME] = _entry(c.style, command)
         _write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    return "updated" if state == "outdated" else "added"
+    return {"outdated": "updated", "disabled": "turned back on"}.get(state, "added")
 
 
 def remove(c: Client, scope: str = "user") -> bool:
     """Take the entry out. Returns False when there was none."""
     if c.style == "claude-cli":
         return subprocess.run(["claude", "mcp", "remove", NAME, "--scope", scope], capture_output=True).returncode == 0
+    if c.style == "agy-cli":
+        if _current(c) is None:
+            return False
+        _run_agy(["mcp", "remove", NAME])
+        return True
     path = c.path()
     if c.style == "codex":
         text, data = _read_toml(path)
@@ -204,10 +222,21 @@ def remove(c: Client, scope: str = "user") -> bool:
     return True
 
 
+def _run_agy(args: list[str]) -> None:
+    agy = _agy()
+    if agy is None:
+        raise ClientError("the Antigravity CLI (agy) is not installed")
+    result = subprocess.run([agy, *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise ClientError((result.stderr or result.stdout).strip() or f"agy {' '.join(args[:2])} failed")
+
+
 def manual(c: Client, command: list[str]) -> str:
     """What to add by hand to this client's file."""
     if c.style == "claude-cli":
         return "claude mcp add --scope user ghosthand -- " + " ".join(command)
+    if c.style == "agy-cli":
+        return "agy mcp add ghosthand -- " + " ".join(command)
     if c.style == "codex":
         return f"In {c.path()}:\n{_codex_block(command)}"
     snippet = {_servers_key(c.style): {NAME: _entry(c.style, command)}}

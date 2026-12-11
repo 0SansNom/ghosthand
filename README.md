@@ -111,8 +111,9 @@ ghosthand mcp status                    # where it is set up
 ghosthand mcp uninstall cursor          # take it out again
 ```
 
-Supported: Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI and Codex. Claude Code is set up with its
-own `claude mcp add` (`--scope user`, `project` or `local`). For the others, only the `ghosthand` entry of the
+Supported: Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, the Antigravity CLI and Codex. Claude Code and
+the Antigravity CLI are set up with their own commands (`claude mcp add`, with `--scope user`, `project` or `local`;
+`agy mcp add`). For the others, only the `ghosthand` entry of the
 settings file changes, and the previous file is kept as `<name>.bak`. A file Ghosthand cannot read safely, such as
 JSON with comments, is left alone: the command prints what to add by hand. From a clone, the server runs with
 `uv --directory <clone> run ghosthand mcp serve`; once installed, with the `ghosthand` command.

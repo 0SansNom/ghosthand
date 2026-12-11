@@ -67,3 +67,15 @@ def test_codex_table_is_added_updated_in_place_and_removed(home):
 def test_unknown_client_names_the_known_ones():
     with pytest.raises(ClientError, match="cursor, vscode"):
         mcp_clients.client("emacs")
+
+
+def test_antigravity_state_is_read_from_its_file(home):
+    agy = mcp_clients.client("antigravity")
+    path = home / ".gemini" / "config" / "mcp_config.json"
+    path.parent.mkdir(parents=True)
+    entry = {"command": COMMAND[0], "args": COMMAND[1:], "disabled": False}
+    path.write_text(json.dumps({"mcpServers": {"ghosthand": entry}}))
+    assert mcp_clients.status(agy, COMMAND) == "set up"
+    path.write_text(json.dumps({"mcpServers": {"ghosthand": {**entry, "disabled": True}}}))
+    assert mcp_clients.status(agy, COMMAND) == "disabled"
+    assert mcp_clients.manual(agy, COMMAND) == "agy mcp add ghosthand -- /usr/bin/ghosthand mcp serve"
