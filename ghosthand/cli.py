@@ -7,6 +7,7 @@ from typing import Annotated, Optional
 
 import typer
 
+from . import apps as apps_module
 from . import physical, runner, simctl
 from .device import Device
 from .errors import GhosthandError
@@ -237,6 +238,43 @@ def apps(device: DeviceOption = None) -> None:
     for bundle_id, info in sorted(installed.items()):
         name = info.get("CFBundleDisplayName") or info.get("CFBundleName") or ""
         typer.echo(f"{bundle_id:<45} {name}")
+
+
+@app.command()
+def install(
+    path: Annotated[Path, typer.Argument(help="A .app folder, an .ipa, or a .zip of a .app.")],
+    device: DeviceOption = None,
+) -> None:
+    """Install or update an app (a simulator build on a simulator, a signed build on an iPhone)."""
+    target = _guard(lambda: resolve_target(device))
+    bundle = _guard(lambda: apps_module.install(target, path))
+    runner.refresh_known_apps(target)
+    typer.echo(f"Installed {bundle.name} ({bundle.bundle_id}) on {target.name}.")
+
+
+@app.command()
+def uninstall(bundle_id: str, device: DeviceOption = None) -> None:
+    """Remove an app and its data. System apps and Ghosthand's runner are refused."""
+    target = _guard(lambda: resolve_target(device))
+    name = _guard(lambda: apps_module.uninstall(target, bundle_id))
+    runner.refresh_known_apps(target)
+    typer.echo(f"Removed {name} from {target.name}.")
+
+
+@app.command()
+def reset(bundle_id: str, device: DeviceOption = None) -> None:
+    """Start an app from scratch on a simulator: same build, no data, permissions asked again."""
+    target = _guard(lambda: resolve_target(device))
+    name = _guard(lambda: apps_module.reset(target, bundle_id))
+    typer.echo(f"Reset {name} on {target.name}: its next launch is a first launch.")
+
+
+@app.command("quit")
+def quit_app(bundle_id: str, device: DeviceOption = None) -> None:
+    """Quit an app (it stays installed with its data)."""
+    dev = _device(device)
+    _guard(lambda: dev.client.terminate(bundle_id))
+    typer.echo(f"Quit {bundle_id}.")
 
 
 @app.command()
