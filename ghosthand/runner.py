@@ -128,6 +128,24 @@ class RunnerClient:
     def set_current_app(self, bundle_id: str | None) -> None:
         self._post("/current-app", bundleId=bundle_id)
 
+    def set_orientation(self, orientation: str) -> dict:
+        return self._post("/orientation", orientation=orientation)
+
+    def location(self) -> dict:
+        return self._request("GET", "/location").json()
+
+    def set_location(self, latitude: float, longitude: float) -> dict:
+        return self._post("/location", latitude=latitude, longitude=longitude)
+
+    def clear_location(self) -> dict:
+        return self._post("/location", clear=True)
+
+    def clipboard(self) -> str | None:
+        return self._request("GET", "/clipboard").json()["text"]
+
+    def set_clipboard(self, text: str) -> None:
+        self._post("/clipboard", text=text)
+
     def set_known_apps(self, bundle_ids: list[str]) -> None:
         self._post("/known-apps", bundleIds=bundle_ids)
 

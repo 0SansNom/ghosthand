@@ -1,3 +1,4 @@
+import CoreLocation
 import UIKit
 import Vision
 import XCTest
@@ -232,6 +233,45 @@ final class Router {
             }
             currentBundleID = bundleID
             return .json(["ok": true, "state": stateName(app.state)])
+
+        case ("POST", "/orientation"):
+            let body = try request.json()
+            let names: [String: UIDeviceOrientation] = [
+                "portrait": .portrait, "portraitUpsideDown": .portraitUpsideDown,
+                "landscapeLeft": .landscapeLeft, "landscapeRight": .landscapeRight,
+            ]
+            let name = try string(body, "orientation")
+            guard let orientation = names[name] else {
+                throw RunnerError.badRequest("orientation must be one of \(names.keys.sorted().joined(separator: ", "))")
+            }
+            XCUIDevice.shared.orientation = orientation
+            Thread.sleep(forTimeInterval: 0.6)  // the rotation animation
+            let now = XCUIDevice.shared.orientation
+            return .json(["orientation": orientationName(now), "applied": now == orientation])
+
+        case ("GET", "/location"):
+            return .json(locationPayload())
+
+        case ("POST", "/location"):
+            let body = try request.json()
+            if body["clear"] as? Bool == true {
+                XCUIDevice.shared.location = nil
+            } else {
+                guard let latitude = body["latitude"] as? Double, (-90...90).contains(latitude),
+                      let longitude = body["longitude"] as? Double, (-180...180).contains(longitude) else {
+                    throw RunnerError.badRequest("'latitude' must be within ±90 and 'longitude' within ±180")
+                }
+                XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: latitude, longitude: longitude))
+            }
+            return .json(locationPayload())
+
+        case ("GET", "/clipboard"):
+            return .json(["text": UIPasteboard.general.string as Any? ?? NSNull()])
+
+        case ("POST", "/clipboard"):
+            let body = try request.json()
+            UIPasteboard.general.string = try string(body, "text")
+            return .json(["ok": true])
 
         case ("POST", "/terminate"):
             let body = try request.json()
@@ -549,4 +589,11 @@ final class Router {
         guard let value = body[key] as? String, !value.isEmpty else { throw RunnerError.badRequest("missing '\(key)'") }
         return value
     }
+}
+
+
+/// The simulated location, or none: the device then reports its real position.
+private func locationPayload() -> [String: Any] {
+    guard let location = XCUIDevice.shared.location?.location else { return ["simulated": false] }
+    return ["simulated": true, "latitude": location.coordinate.latitude, "longitude": location.coordinate.longitude]
 }
