@@ -353,7 +353,10 @@ def ios_set_location(latitude: float | None = None, longitude: float | None = No
 
 @server.tool(structured_output=False)
 def ios_clipboard(text: str | None = None, device: str | None = None) -> str:
-    """Read the device's clipboard, or put text on it (to paste it later, or to test an app's paste)."""
+    """Simulators: read the clipboard, or put text on it (to paste it later, or to test an app's paste).
+    Not available on iPhones, where iOS keeps the clipboard to the app in front: use ios_type there."""
+    target = _call(lambda: resolve_target(device))
+    _call(lambda: settings.require_clipboard(target.kind))
     dev = _device(device)
     if text is None:
         content = _call(dev.client.clipboard)

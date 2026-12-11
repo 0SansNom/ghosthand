@@ -310,7 +310,9 @@ def clipboard(
     text: Annotated[Optional[str], typer.Argument(help="Text to put on the clipboard. None: print what is on it.")] = None,
     device: DeviceOption = None,
 ) -> None:
-    """Read or set the device's clipboard."""
+    """Read or set a simulator's clipboard."""
+    target = _guard(lambda: resolve_target(device))
+    _guard(lambda: settings.require_clipboard(target.kind))
     dev = _device(device)
     if text is None:
         content = _guard(dev.client.clipboard)

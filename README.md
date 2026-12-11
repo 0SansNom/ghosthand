@@ -125,7 +125,7 @@ The runner starts on the first call. No API key is needed: Claude Code does the 
 | `ios_launch` / `ios_terminate` | open / quit an app |
 | `ios_open_url` | URL or deep link |
 | `ios_apps` | installed apps |
-| `ios_rotate` / `ios_set_location` / `ios_clipboard` | turn the device, simulate a location, read or set the clipboard |
+| `ios_rotate` / `ios_set_location` / `ios_clipboard` | turn the device, simulate a location, read or set the clipboard (simulator) |
 | `ios_record_screen` | record a simulator's screen to a video (start / stop) |
 | `ios_install` / `ios_uninstall` / `ios_reset_app` | install your build, remove an app, give it a first launch again (see [Your own apps](#your-own-apps)) |
 | `ios_devices` / `ios_boot` | list targets / get one ready (and start its runner) |
@@ -243,7 +243,7 @@ uv run ghosthand uninstall com.example.MyApp   # remove it and its data
 ```bash
 uv run ghosthand rotate landscape              # portrait, landscape(-left/-right), upside-down
 uv run ghosthand location 48.8584,2.2945       # apps see the device there; --clear to stop
-uv run ghosthand clipboard "text to paste"     # no argument: print what is on the clipboard
+uv run ghosthand clipboard "text to paste"     # simulator; no argument: print what is on the clipboard
 uv run ghosthand record start demo.mp4         # simulator only; stop with `ghosthand record stop`
 ```
 
@@ -251,6 +251,8 @@ uv run ghosthand record start demo.mp4         # simulator only; stop with `ghos
   upside-down on iPhones without a Home button) stays upright, and the command says so.
 - The location is simulated by the runner, on simulators and iPhones: it lasts while the runner runs. Apps still
   need their own location permission.
+- The clipboard works on simulators only. On an iPhone, iOS lets only the app in front read or write it, and the
+  runner runs behind; use `ghosthand type` to enter text.
 - Recording uses `simctl io recordVideo`. Apple offers no command-line way to record an iPhone's screen.
 
 ## Diagnostics

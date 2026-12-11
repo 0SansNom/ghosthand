@@ -39,6 +39,14 @@ def coordinates(text: str) -> tuple[float, float]:
     return latitude, longitude
 
 
+def require_clipboard(kind: str) -> None:
+    """Checked on an iPhone 27.3: the runner neither reads nor writes the clipboard there. iOS lets only the app
+    in front use it, and the runner runs behind. Simulators do not enforce this."""
+    if kind == "device":
+        raise SettingsError("an iPhone's clipboard is out of reach: iOS lets only the app in front use it, and "
+                            "Ghosthand's runner runs behind it. To enter text, type it (`ghosthand type`, ios_type)")
+
+
 def rotation_note(requested: str, screen: dict) -> str:
     """The device turns, but an app that only supports portrait (the Home Screen on most iPhones) stays upright."""
     wide = screen["width"] > screen["height"]

@@ -23,6 +23,12 @@ def test_coordinates_take_negative_values_and_refuse_impossible_ones():
         settings.coordinates("Paris")
 
 
+def test_clipboard_is_refused_on_an_iphone_with_the_alternative():
+    settings.require_clipboard("simulator")
+    with pytest.raises(SettingsError, match="app in front.*ghosthand type"):
+        settings.require_clipboard("device")
+
+
 def test_rotation_note_only_when_the_app_stayed_upright():
     wide, tall = {"width": 874, "height": 402}, {"width": 402, "height": 874}
     assert settings.rotation_note("landscapeLeft", wide) == ""
