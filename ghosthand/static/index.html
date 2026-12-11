@@ -3,194 +3,353 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Ghosthand</title>
 <style>
+/* Apple's system colors, light and dark, so the console sits next to the iPhone it drives. */
 :root {
-  --bg: #f4f4f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
-  --accent: #2f5bd3; --accent-ink: #ffffff; --ok: #1f8a4c; --warn: #b26b00; --bad: #c0362c;
-  --chip: #efeeea; --shadow: 0 1px 2px rgba(0,0,0,.06), 0 4px 16px rgba(0,0,0,.05);
+  --bg: #f2f2f7; --panel: #ffffff; --raised: #ffffff; --fill: rgba(120,120,128,.12); --fill-strong: rgba(120,120,128,.2);
+  --ink: #000000; --ink-2: rgba(60,60,67,.6); --ink-3: rgba(60,60,67,.3); --line: rgba(60,60,67,.14);
+  --blue: #007aff; --green: #34c759; --orange: #ff9500; --red: #ff3b30; --on-blue: #ffffff;
+  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06); --bezel: #1c1c1e;
+  --radius: 14px; --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #141413; --panel: #1e1e1c; --ink: #ecebe6; --muted: #9a9993; --line: #2f2f2c;
-    --accent: #7b9cff; --accent-ink: #0d1530; --ok: #4fc283; --warn: #e2a33d; --bad: #f07167;
-    --chip: #2a2a27; --shadow: none;
+    --bg: #000000; --panel: #1c1c1e; --raised: #2c2c2e; --fill: rgba(118,118,128,.24); --fill-strong: rgba(118,118,128,.36);
+    --ink: #ffffff; --ink-2: rgba(235,235,245,.6); --ink-3: rgba(235,235,245,.3); --line: rgba(84,84,88,.6);
+    --blue: #0a84ff; --green: #30d158; --orange: #ff9f0a; --red: #ff453a;
+    --shadow: none; --bezel: #3a3a3c;
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4 var(--font); -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
-header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; flex-wrap: wrap; }
-header h1 { font-size: 16px; margin: 0 8px 0 0; letter-spacing: -.01em; }
-header .spacer { flex: 1; }
-select, input[type=text], input[type=number], textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
-textarea { width: 100%; resize: vertical; min-height: 72px; }
-button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
-button:hover { border-color: var(--muted); }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
-button.danger { color: var(--bad); }
-button:disabled { opacity: .5; cursor: default; }
-main { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 20px; padding: 20px; max-width: 1400px; margin: 0 auto; }
-@media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 16px; } }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
-.phone { padding: 14px; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 72px; }
-.screen { position: relative; border-radius: 26px; overflow: hidden; background: #000; aspect-ratio: 402 / 874; user-select: none; touch-action: none; }
-.screen img { width: 100%; height: 100%; object-fit: contain; display: block; cursor: crosshair; }
-.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; background: rgba(10,10,10,.82); color: #f2f2f2; }
-.overlay[hidden] { display: none; }
-.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.row > input[type=text] { flex: 1; min-width: 0; }
-.muted { color: var(--muted); }
-.small { font-size: 12px; }
-.tabs { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); }
-.tabs button { border: none; background: none; padding: 8px 14px; border-radius: 8px; color: var(--muted); }
-.tabs button[aria-selected=true] { background: var(--chip); color: var(--ink); font-weight: 600; }
-.tab { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
-.tab[hidden] { display: none; }
-.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.segmented button { border: none; border-radius: 0; }
-.segmented button[aria-pressed=true] { background: var(--chip); font-weight: 600; }
-.pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--chip); }
-.pill.success { color: var(--ok); } .pill.failed, .pill.max_steps, .pill.cancelled { color: var(--warn); }
-.pill.error { color: var(--bad); } .pill.running { color: var(--accent); }
-.card { border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-ol.plan { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
-ol.plan li::before { content: "○ "; color: var(--muted); }
-ol.plan li.done::before { content: "● "; color: var(--ok); }
-.steps { display: flex; flex-direction: column; gap: 8px; }
-.step { border-left: 3px solid var(--line); padding: 4px 0 4px 10px; }
-.step.bad { border-color: var(--bad); }
-.step .head { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
-.badge { font-size: 12px; padding-left: 4px; }
-.badge.ok { color: var(--ok); } .badge.no { color: var(--warn); }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--blue) 45%, transparent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Controls */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 10px;
+       padding: 8px 14px; background: var(--fill); cursor: pointer; font-weight: 500; white-space: nowrap; }
+.btn:hover { background: var(--fill-strong); }
+.btn.primary { background: var(--blue); color: var(--on-blue); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.danger { color: var(--red); }
+.btn.plain { background: none; color: var(--blue); padding: 6px 8px; }
+.btn.plain:hover { background: var(--fill); }
+.btn:disabled { opacity: .45; cursor: default; filter: none; }
+.icon-btn { width: 40px; height: 40px; padding: 0; border-radius: 12px; }
+.icon-btn svg, .btn svg { width: 18px; height: 18px; flex: none; }
+.icon-btn[aria-pressed=true] { background: color-mix(in srgb, var(--blue) 16%, transparent); color: var(--blue); }
+input[type=text], input[type=password], input[type=number], textarea, select {
+  background: var(--fill); border: 0; border-radius: 10px; padding: 9px 12px; }
+input::placeholder, textarea::placeholder { color: var(--ink-3); }
+kbd { font: 12px var(--font); padding: 1px 5px; border-radius: 5px; background: var(--fill); color: var(--ink-2); }
+.muted { color: var(--ink-2); } .small { font-size: 13px; } .tiny { font-size: 12px; }
+.spacer { flex: 1; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--fill-strong); border-top-color: var(--blue);
+           animation: spin .8s linear infinite; flex: none; }
+.spinner.big { width: 28px; height: 28px; border-width: 3px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Top bar */
+.bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; padding: 10px 20px;
+       background: color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter: saturate(180%) blur(20px);
+       -webkit-backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 17px; letter-spacing: -.02em; }
+.brand svg { width: 26px; height: 26px; }
+.device-pick { display: flex; align-items: center; gap: 8px; background: var(--fill); border-radius: 10px; padding: 0 4px 0 12px; }
+.device-pick select { background: none; padding: 8px 6px; max-width: 280px; font-weight: 500; cursor: pointer; appearance: auto; }
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.dot.on { background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 25%, transparent); }
+.dot.busy { background: var(--orange); }
+
+/* Layout */
+.layout { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 28px; padding: 24px 28px; max-width: 1480px; margin: 0 auto; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; padding: 16px; } .stage { position: static !important; } }
+
+/* The phone */
+.stage { position: sticky; top: 84px; align-self: start; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+/* content-box: the bezel sits outside the screen, so the screen keeps the screenshot's exact proportions. */
+.phone { position: relative; box-sizing: content-box; height: min(calc(100vh - 232px), 840px); min-height: 400px; aspect-ratio: 402 / 874;
+         background: #000; border: 11px solid var(--bezel); border-radius: 54px; overflow: hidden;
+         box-shadow: 0 0 0 1px var(--line), 0 20px 50px rgba(0,0,0,.18); transition: aspect-ratio .3s; }
+.phone.landscape { height: auto; width: min(calc(100vw - 520px), 820px); }
+@media (max-width: 900px) { .phone { height: min(70vh, 720px); } .phone.landscape { height: auto; width: calc(100% - 22px); } }
+.phone img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block;
+             cursor: pointer; user-select: none; -webkit-user-drag: none; touch-action: none; }
+.phone img:not([src]) { visibility: hidden; }
+.ripple { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; pointer-events: none;
+          background: rgba(255,255,255,.55); box-shadow: 0 0 0 2px rgba(0,122,255,.6); animation: ripple .45s ease-out forwards; }
+@keyframes ripple { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
+.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+           gap: 14px; padding: 28px; text-align: center; color: #fff; background: rgba(0,0,0,.78);
+           backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.overlay h3 { margin: 0; font-size: 17px; }
+.overlay p { margin: 0; color: rgba(255,255,255,.72); font-size: 14px; max-width: 280px; }
+.overlay .spinner { border-color: rgba(255,255,255,.25); border-top-color: #fff; }
+.toolbar { display: flex; gap: 6px; padding: 6px; background: var(--panel); border-radius: 16px; box-shadow: var(--shadow); }
+.toolbar .sep { width: 1px; background: var(--line); margin: 6px 2px; }
+.popover { position: relative; }
+.popover form { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); z-index: 4; width: 320px;
+                display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--raised); border-radius: 14px;
+                box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(0,0,0,.18); }
+.hint { font-size: 12px; color: var(--ink-2); text-align: center; }
+
+/* Side panel */
+.side { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.tabs { display: inline-flex; align-self: flex-start; padding: 2px; border-radius: 10px; background: var(--fill); }
+.tabs button { border: 0; background: none; padding: 6px 16px; border-radius: 8px; font-weight: 500; font-size: 14px; cursor: pointer; color: var(--ink); }
+.tabs button[aria-selected=true] { background: var(--raised); box-shadow: 0 1px 3px rgba(0,0,0,.12); font-weight: 600; }
+.view { display: flex; flex-direction: column; gap: 16px; }
+.card { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.card h2 { margin: 0; font-size: 20px; letter-spacing: -.01em; }
+.card h3 { margin: 0; font-size: 15px; }
+
+/* Composer */
+.composer textarea { width: 100%; min-height: 84px; resize: none; font-size: 17px; padding: 14px; border-radius: 12px; line-height: 1.35; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { border: 1px solid var(--line); background: none; border-radius: 999px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+.chip:hover { background: var(--fill); }
+details.options summary { cursor: pointer; color: var(--ink-2); font-size: 13px; list-style: none; display: inline-flex; gap: 4px; align-items: center; }
+details.options summary::before { content: "›"; display: inline-block; transition: transform .2s; font-size: 16px; }
+details.options[open] summary::before { transform: rotate(90deg); }
+details.options .opts { display: flex; flex-direction: column; gap: 10px; padding: 12px 0 2px; }
+.switch-row { display: flex; align-items: center; gap: 12px; }
+.switch-row .text { flex: 1; } .switch-row .text div:first-child { font-weight: 500; }
+.switch { appearance: none; width: 51px; height: 31px; border-radius: 999px; background: var(--fill-strong); position: relative; cursor: pointer; transition: background .2s; flex: none; margin: 0; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff;
+                 box-shadow: 0 2px 4px rgba(0,0,0,.2); transition: transform .2s; }
+.switch:checked { background: var(--green); } .switch:checked::after { transform: translateX(20px); }
+.blocked { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--orange); }
+.error-text { color: var(--red); font-size: 13px; white-space: pre-wrap; }
+
+/* A run */
+.run-head { display: flex; gap: 12px; align-items: flex-start; }
+.run-head .title { flex: 1; min-width: 0; }
+.run-head .title strong { display: block; font-size: 17px; overflow-wrap: anywhere; }
+.badge { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #fff; font-weight: 700; font-size: 15px; }
+.badge.success { background: var(--green); } .badge.failed, .badge.max_steps, .badge.cancelled { background: var(--orange); }
+.badge.error { background: var(--red); } .badge.running, .badge.cancelling { background: none; }
+.result { border-radius: 12px; padding: 12px 14px; font-size: 15px; }
+.result.success { background: color-mix(in srgb, var(--green) 14%, transparent); }
+.result.failed, .result.max_steps, .result.cancelled { background: color-mix(in srgb, var(--orange) 14%, transparent); }
+.result.error { background: color-mix(in srgb, var(--red) 12%, transparent); }
+.result strong { display: block; margin-bottom: 2px; }
+ol.timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+ol.timeline li { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--line); align-items: start; }
+ol.timeline li:first-child { border-top: 0; }
+ol.timeline .ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--fill); color: var(--ink-2); }
+ol.timeline .ic svg { width: 15px; height: 15px; }
+ol.timeline li.bad .ic { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
+ol.timeline li.now .ic { background: none; }
+ol.timeline .what { font-weight: 500; overflow-wrap: anywhere; }
+ol.timeline .why { grid-column: 2 / 4; color: var(--ink-2); font-size: 13px; }
+ol.timeline .err { grid-column: 2 / 4; color: var(--red); font-size: 13px; overflow-wrap: anywhere; }
+ol.timeline .t { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 4px; }
+ol.timeline .check { grid-column: 2 / 4; font-size: 13px; }
+.check.ok { color: var(--green); } .check.no { color: var(--orange); }
+ol.goals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+ol.goals li { display: flex; gap: 8px; } ol.goals li::before { content: "○"; color: var(--ink-3); }
+ol.goals li.done::before { content: "✓"; color: var(--green); font-weight: 700; }
+
+/* Lists */
 .list { display: flex; flex-direction: column; }
-.list button { text-align: left; border: none; border-bottom: 1px solid var(--line); border-radius: 0; padding: 10px 4px; display: flex; gap: 10px; align-items: baseline; background: none; }
-.list button:hover { background: var(--chip); }
-.list .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.replay { display: grid; grid-template-columns: minmax(200px, 300px) 1fr; gap: 16px; }
-@media (max-width: 1100px) { .replay { grid-template-columns: 1fr; } }
-.replay img { width: 100%; border-radius: 18px; border: 1px solid var(--line); }
-pre.elements { margin: 0; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; overflow: auto; }
-.error-text { color: var(--bad); white-space: pre-wrap; }
-.toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 14px; border-radius: 10px; max-width: calc(100% - 32px); }
-.toast[hidden] { display: none; }
-.setup { max-width: 1400px; margin: 20px auto 0; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
-.setup-wrap { padding: 0 20px; }
-.setup[hidden] { display: none; }
-.setup h2 { font-size: 15px; margin: 0; }
-.checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.checks li { display: grid; grid-template-columns: 22px 1fr; gap: 2px 8px; align-items: baseline; }
-.checks .mark { font-weight: 700; text-align: center; }
-.checks .mark.ok { color: var(--ok); } .checks .mark.todo { color: var(--warn); } .checks .mark.bad { color: var(--bad); }
-.checks .body { display: flex; flex-direction: column; gap: 6px; }
-.checks .fix { color: var(--ink); }
-.checks form { display: flex; gap: 8px; flex-wrap: wrap; }
-.checks input[type=password] { flex: 1; min-width: 220px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+.list button { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; text-align: left; border: 0;
+               background: none; padding: 11px 6px; border-top: 1px solid var(--line); cursor: pointer; border-radius: 0; }
+.list button:first-child { border-top: 0; }
+.list button:hover { background: var(--fill); border-radius: 10px; }
+.list .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.list .m { color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.mini { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; color: #fff; font-weight: 700; }
+.mini.success { background: var(--green); } .mini.failed, .mini.max_steps, .mini.cancelled { background: var(--orange); }
+.mini.error { background: var(--red); } .mini.running, .mini.cancelling { background: var(--blue); }
+.empty { text-align: center; color: var(--ink-2); padding: 28px 12px; font-size: 14px; }
+
+/* Replay */
+.replay { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 1150px) { .replay { grid-template-columns: 1fr; } }
+.replay-shot { display: flex; flex-direction: column; align-items: center; gap: 10px; position: sticky; top: 84px; }
+.replay-shot img { height: min(calc(100vh - 330px), 620px); min-height: 300px; width: auto; aspect-ratio: 402 / 874; object-fit: contain;
+                   border-radius: 26px; border: 7px solid var(--bezel); background: #000; }
+ol.timeline.pick li { cursor: pointer; border-radius: 10px; padding-left: 6px; padding-right: 6px; }
+ol.timeline.pick li:hover { background: var(--fill); }
+ol.timeline.pick li.active { background: color-mix(in srgb, var(--blue) 12%, transparent); border-top-color: transparent; }
+ol.timeline.pick li.active + li { border-top-color: transparent; }
+.scroll { max-height: min(56vh, 620px); overflow: auto; }
+input[type=range] { accent-color: var(--blue); width: 100%; }
+
+/* Setup */
+ul.checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+ul.checks li { display: grid; grid-template-columns: 26px 1fr; gap: 4px 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+ul.checks li:first-child { border-top: 0; }
+ul.checks .mark { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; margin-top: 1px; }
+.mark.ok { background: var(--green); } .mark.todo { background: none; border: 2px solid var(--ink-3); } .mark.bad { background: var(--red); }
+ul.checks .body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+ul.checks form { display: flex; gap: 8px; flex-wrap: wrap; }
+ul.checks input[type=password] { flex: 1; min-width: 220px; }
+pre.elements { margin: 0; font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; overflow: auto; }
+.toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 10; background: var(--raised); color: var(--ink);
+         box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(0,0,0,.2); padding: 10px 16px; border-radius: 12px; max-width: min(560px, calc(100% - 32px)); font-size: 14px; }
 </style>
 </head>
 <body>
-<header>
-  <h1>Ghosthand</h1>
-  <select id="device" aria-label="Device"></select>
-  <button id="refresh-devices" title="Reload devices">↻</button>
-  <span id="runner-state" class="small muted"></span>
+<header class="bar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="2" width="18" height="28" rx="5" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="16" cy="15" r="3.2" fill="var(--blue)"/><circle cx="16" cy="15" r="7" fill="none" stroke="var(--blue)" stroke-width="1.6" opacity=".45"/></svg>
+    Ghosthand
+  </div>
+  <label class="device-pick" title="Device">
+    <span class="dot" id="conn-dot"></span>
+    <select id="device" aria-label="Device"></select>
+  </label>
+  <span class="status" id="conn-label"></span>
   <span class="spacer"></span>
-  <button id="runner-toggle"></button>
+  <button class="btn plain" id="conn-toggle"></button>
 </header>
 
-<div class="setup-wrap">
-  <section class="panel setup" id="setup" aria-label="Getting started" hidden>
-    <div class="row"><h2 id="setup-title">Getting started</h2><span class="spacer"></span><span id="setup-note" class="small muted"></span></div>
-    <ul class="checks" id="setup-checks"></ul>
-    <div id="setup-error" class="error-text small" hidden></div>
-  </section>
-</div>
-
-<main>
-  <section class="panel phone" aria-label="Screen">
-    <div class="screen" id="screen">
-      <img id="screen-img" alt="Device screen" draggable="false">
-      <div class="overlay" id="screen-overlay" hidden>
-        <div id="overlay-text"></div>
-        <button class="primary" id="overlay-start">Start the runner</button>
+<main class="layout">
+  <section class="stage" aria-label="Device screen">
+    <div class="phone" id="phone">
+      <img id="screen-img" alt="The device's screen. Click to tap, hold to long-press, drag or scroll to swipe." draggable="false">
+      <div class="overlay" id="overlay" hidden>
+        <div class="spinner big" id="overlay-spin" hidden></div>
+        <h3 id="overlay-title"></h3>
+        <p id="overlay-text"></p>
+        <button class="btn primary" id="overlay-action" hidden>Connect</button>
       </div>
     </div>
-    <div class="row small muted">Click: tap · hold: long press · drag: swipe</div>
-    <div class="row">
-      <button data-press="home">⌂ Home</button>
-      <button id="live-toggle" aria-pressed="true">⏸ Pause</button>
-      <span class="spacer"></span>
-      <span id="current-app" class="small muted"></span>
+    <div class="toolbar" role="toolbar" aria-label="Device controls">
+      <button class="btn icon-btn" id="btn-home" title="Home Screen" aria-label="Home Screen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg></button>
+      <div class="popover">
+        <button class="btn icon-btn" id="btn-type" title="Type text" aria-label="Type text" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></button>
+        <form id="type-form" hidden><label class="small muted" for="type-text">Type into the selected field</label>
+          <div class="row"><input type="text" id="type-text" style="flex:1" placeholder="Hello" autocomplete="off"><button class="btn primary">Type</button></div></form>
+      </div>
+      <div class="popover">
+        <button class="btn icon-btn" id="btn-open" title="Open an app or a link" aria-label="Open an app or a link" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg></button>
+        <form id="open-form" hidden><label class="small muted" for="open-text">Open an app or a link</label>
+          <input type="text" id="open-text" list="app-list" placeholder="Settings, Safari, https://apple.com…" autocomplete="off">
+          <datalist id="app-list"></datalist>
+          <button class="btn primary">Open</button></form>
+      </div>
+      <span class="sep"></span>
+      <button class="btn icon-btn" id="btn-shot" title="Save a screenshot" aria-label="Save a screenshot">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
+      <button class="btn icon-btn" id="btn-live" title="Pause the live screen" aria-label="Pause the live screen" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
     </div>
-    <form class="row" id="type-form"><input type="text" id="type-text" placeholder="Text to type (focused field)"><button>Type</button></form>
-    <form class="row" id="launch-form"><input type="text" id="launch-id" placeholder="Bundle ID or URL (com.apple.Preferences, https://…)"><button>Open</button></form>
+    <div class="hint">Click to tap · hold to long-press · drag or scroll to swipe</div>
   </section>
 
-  <section class="panel">
-    <div class="tabs" role="tablist">
-      <button role="tab" data-tab="agent" aria-selected="true">Agent</button>
-      <button role="tab" data-tab="traces" aria-selected="false">Traces</button>
-      <button role="tab" data-tab="elements" aria-selected="false">Elements</button>
-    </div>
+  <section class="side">
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" data-tab="task" aria-selected="true">Task</button>
+      <button role="tab" data-tab="history" aria-selected="false">History</button>
+      <button role="tab" data-tab="inspect" aria-selected="false">Inspector</button>
+    </nav>
 
-    <div class="tab" id="tab-agent">
-      <form id="task-form" class="card">
-        <textarea id="task-text" placeholder="e.g. Turn on dark mode in Settings" required></textarea>
+    <div class="view" id="view-task">
+      <section class="card" id="setup" hidden aria-label="Getting started">
+        <div class="row"><h3 id="setup-title">Getting started</h3><span class="spacer"></span><span id="setup-note" class="tiny muted"></span></div>
+        <ul class="checks" id="setup-checks"></ul>
+        <div id="setup-error" class="error-text" hidden></div>
+      </section>
+
+      <form class="card composer" id="task-form">
+        <h2 id="ask">What should the iPhone do?</h2>
+        <textarea id="task-text" rows="3" placeholder="Describe it the way you would to a person, e.g. “Turn on dark mode”" aria-label="Task"></textarea>
+        <div class="chips" id="chips"></div>
         <div class="row">
-          <div class="segmented" role="group" aria-label="Mode">
-            <button type="button" data-mode="fast" aria-pressed="true">Fast</button>
-            <button type="button" data-mode="reliable" aria-pressed="false">Reliable</button>
-          </div>
-          <label class="row small">Max steps <input type="number" id="max-steps" value="30" min="1" max="100" style="width:70px"></label>
+          <details class="options" id="options">
+            <summary>Options</summary>
+            <div class="opts">
+              <label class="switch-row"><span class="text"><div>Double-check each step</div><div class="tiny muted">Plans first and verifies progress on screen. Slower, for longer tasks.</div></span>
+                <input type="checkbox" class="switch" id="reliable"></label>
+              <label class="switch-row"><span class="text"><div>Step limit</div><div class="tiny muted">The agent stops after this many actions.</div></span>
+                <input type="number" id="max-steps" value="30" min="1" max="100" style="width:76px"></label>
+            </div>
+          </details>
           <span class="spacer"></span>
-          <button class="primary" id="task-run">Run</button>
+          <span class="tiny muted" id="run-hint"><kbd>↩</kbd> to run · <kbd>⇧↩</kbd> new line</span>
+          <button class="btn primary" id="task-run">Run</button>
         </div>
-        <div id="task-error" class="error-text small" hidden></div>
+        <div class="blocked" id="task-blocked" hidden></div>
+        <div class="error-text" id="task-error" hidden></div>
       </form>
 
-      <div id="current" class="card" hidden>
-        <div class="row"><span id="cur-status" class="pill"></span><strong id="cur-task" style="flex:1"></strong><button class="danger" id="cur-cancel">Stop</button></div>
-        <ol class="plan" id="cur-plan"></ol>
-        <div id="cur-summary"></div>
-        <div class="steps" id="cur-steps"></div>
-      </div>
+      <section class="card" id="run" hidden aria-live="polite">
+        <div class="run-head">
+          <div class="badge" id="run-badge"></div>
+          <div class="title"><strong id="run-task"></strong><span class="small muted" id="run-meta"></span></div>
+          <button class="btn danger" id="run-stop">Stop</button>
+        </div>
+        <div class="result" id="run-result" hidden></div>
+        <ol class="goals" id="run-goals" hidden></ol>
+        <ol class="timeline scroll" id="run-steps"></ol>
+        <div class="row" id="run-after" hidden>
+          <button class="btn" id="run-again">Run again</button>
+          <button class="btn plain" id="run-trace">Step-by-step replay</button>
+        </div>
+      </section>
 
-      <div>
-        <div class="small muted" style="margin-bottom:6px">Tasks in this session</div>
-        <div class="list" id="task-list"></div>
-      </div>
+      <section class="card" id="recent-card">
+        <div class="row"><h3>Recent</h3><span class="spacer"></span><button class="btn plain small" id="recent-all">See all</button></div>
+        <div class="list" id="recent"></div>
+      </section>
     </div>
 
-    <div class="tab" id="tab-traces" hidden>
-      <div class="list" id="trace-list"></div>
-      <div id="replay" hidden>
-        <div class="row" style="margin-bottom:12px"><button id="replay-back">← Traces</button><strong id="replay-title" style="flex:1"></strong><span id="replay-status" class="pill"></span></div>
+    <div class="view" id="view-history" hidden>
+      <section class="card" id="history-card">
+        <h3>Every run on this Mac</h3>
+        <div class="list" id="history"></div>
+      </section>
+      <section class="card" id="replay" hidden>
+        <div class="row"><button class="btn plain" id="replay-back">‹ History</button><span class="spacer"></span><span class="small muted" id="replay-meta"></span></div>
+        <div class="run-head"><div class="badge" id="replay-badge"></div><div class="title"><strong id="replay-task"></strong></div></div>
+        <div class="result" id="replay-result"></div>
         <div class="replay">
-          <div>
-            <img id="replay-img" alt="Screen the agent saw at this step">
-            <div class="row" style="margin-top:8px"><button id="replay-prev">◀</button><input type="range" id="replay-range" min="0" value="0" style="flex:1"><button id="replay-next">▶</button></div>
+          <div class="replay-shot">
+            <img id="replay-img" alt="The screen the agent saw at this step">
+            <div class="row" style="flex-wrap:nowrap">
+              <button class="btn icon-btn" id="replay-prev" aria-label="Previous step">‹</button>
+              <span class="small muted" id="replay-count" style="min-width:110px; text-align:center"></span>
+              <button class="btn icon-btn" id="replay-next" aria-label="Next step">›</button>
+            </div>
+            <div class="tiny muted"><kbd>←</kbd> <kbd>→</kbd> to step through</div>
           </div>
-          <div class="steps">
-            <div id="replay-step"></div>
-            <ol class="plan" id="replay-plan"></ol>
-            <div id="replay-summary" class="small muted"></div>
+          <div class="view" style="gap:12px; min-width:0">
+            <ol class="goals" id="replay-goals"></ol>
+            <ol class="timeline pick scroll" id="replay-steps"></ol>
           </div>
         </div>
-      </div>
+      </section>
     </div>
 
-    <div class="tab" id="tab-elements" hidden>
-      <div class="row"><button id="elements-refresh">Refresh</button><span id="elements-app" class="small muted"></span></div>
-      <pre class="elements" id="elements-text"></pre>
+    <div class="view" id="view-inspect" hidden>
+      <section class="card">
+        <div class="row"><h3>What Ghosthand sees</h3><span class="spacer"></span><span id="elements-app" class="small muted"></span><button class="btn" id="elements-refresh">Refresh</button></div>
+        <div class="tiny muted">The numbered elements the agent reads on the current screen, with their positions in points.</div>
+        <pre class="elements" id="elements-text"></pre>
+      </section>
     </div>
   </section>
 </main>
-<div class="toast" id="toast" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-const state = { udid: null, live: true, mode: "fast", currentTask: null, trace: null, step: 0 };
+const state = { udid: null, devices: [], live: true, setup: null, current: null, starting: false, trace: null, step: 0, screenUrl: null };
 
+// ---------- helpers ----------
 async function api(path, options = {}) {
   const init = { ...options, headers: { ...(options.body ? { "Content-Type": "application/json" } : {}) } };
   if (options.body) init.body = JSON.stringify(options.body);
@@ -202,253 +361,438 @@ async function api(path, options = {}) {
 }
 function toast(message) {
   const el = $("toast"); el.textContent = message; el.hidden = false;
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => (el.hidden = true), 4000);
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => (el.hidden = true), 5000);
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const args = (input) => Object.entries(input || {}).filter(([k]) => k !== "reason").map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
-const STATUS = { success: "succeeded", failed: "failed", max_steps: "out of steps", error: "error", cancelled: "cancelled",
-                 running: "running", cancelling: "stopping…" };
-function pill(el, status) { el.className = `pill ${status}`; el.textContent = STATUS[status] || status; }
+const device = () => state.devices.find((d) => d.udid === state.udid);
+const isPhone = (d) => d && d.kind === "device";
+const duration = (s) => (s == null ? "" : s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")}`);
+function ago(iso) {
+  if (!iso) return "";
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return "just now"; if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+const RUNNING = ["running", "cancelling"];
+const VERDICT = { success: "Done", failed: "Could not finish", max_steps: "Ran out of steps", error: "Something went wrong", cancelled: "Stopped", running: "Working…", cancelling: "Stopping…" };
+const MARK = { success: "✓", failed: "!", max_steps: "!", error: "✕", cancelled: "–", running: "", cancelling: "" };
+function badge(el, status) {
+  el.className = `badge ${status}`;
+  el.innerHTML = RUNNING.includes(status) ? '<div class="spinner"></div>' : MARK[status] || "";
+}
 
+// Apple's apps by bundle ID, so steps read "Opened Settings", not "Opened com.apple.Preferences".
+const APPS = { "com.apple.Preferences": "Settings", "com.apple.mobilesafari": "Safari", "com.apple.mobilecal": "Calendar",
+  "com.apple.MobileAddressBook": "Contacts", "com.apple.mobiletimer": "Clock", "com.apple.calculator": "Calculator",
+  "com.apple.mobileslideshow": "Photos", "com.apple.Maps": "Maps", "com.apple.mobilenotes": "Notes", "com.apple.reminders": "Reminders",
+  "com.apple.AppStore": "App Store", "com.apple.camera": "Camera", "com.apple.Music": "Music", "com.apple.MobileSMS": "Messages",
+  "com.apple.mobilemail": "Mail", "com.apple.springboard": "Home Screen", "com.apple.weather": "Weather", "com.apple.DocumentsApp": "Files",
+  "com.apple.Health": "Health", "com.apple.shortcuts": "Shortcuts", "com.apple.mobilephone": "Phone", "com.apple.facetime": "FaceTime",
+  "com.apple.podcasts": "Podcasts", "com.apple.news": "News", "com.apple.findmy": "Find My", "com.apple.Passbook": "Wallet" };
+const appName = (id) => APPS[id] || (id ? id.split(".").pop() : "an app");
+$("app-list").innerHTML = Object.entries(APPS).filter(([id]) => id !== "com.apple.springboard").map(([, n]) => `<option value="${n}">`).join("");
+
+// ---------- steps in plain words ----------
+const ICONS = {
+  tap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" opacity=".4"/></svg>',
+  swipe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+  type: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7V5h16v2M12 5v14M9 19h6"/></svg>',
+  open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="4"/></svg>',
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 11l9-7 9 7M5 10v10h14V10"/></svg>',
+  wait: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  adjust: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.5" fill="var(--panel)"/><circle cx="15" cy="16" r="2.5" fill="var(--panel)"/></svg>',
+  done: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>',
+  plan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>',
+  bad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 7v6M12 17h.01"/></svg>',
+};
+const DIRECTION = { up: "up", down: "down", left: "left", right: "right" };
+function target(step) { const m = /"([^"]+)"/.exec(step.outcome || ""); return m ? `“${m[1]}”` : null; }
+function describe(step) {
+  const i = step.input || {}, t = target(step);
+  switch (step.action) {
+    case "tap_element": return [ICONS.tap, t ? `Tapped ${t}` : "Tapped an item"];
+    case "tap_point": return [ICONS.tap, "Tapped the screen"];
+    case "tap_sequence": return [ICONS.tap, `Tapped ${(i.steps || []).length || "several"} items in a row`];
+    case "long_press_element": return [ICONS.tap, t ? `Pressed and held ${t}` : "Pressed and held an item"];
+    case "adjust": return [ICONS.adjust, `Set ${t || "a control"} to ${JSON.stringify(String(i.value ?? "")).slice(1, -1)}`];
+    case "swipe": return [ICONS.swipe, `Swiped ${DIRECTION[i.direction] || ""}`.trim()];
+    case "swipe_points": return [ICONS.swipe, "Swiped"];
+    case "type_text": return [ICONS.type, `Typed “${i.text ?? ""}”`];
+    case "press_home": return [ICONS.home, "Went to the Home Screen"];
+    case "launch_app": return [ICONS.open, `Opened ${appName(i.bundle_id)}`];
+    case "open_url": return [ICONS.open, `Opened ${i.url}`];
+    case "wait": return [ICONS.wait, i.seconds ? `Waited ${i.seconds} s` : "Waited"];
+    case "finish": return [ICONS.done, i.success === false ? "Gave up" : "Finished"];
+    case "checkpoint_done": return [ICONS.done, "Checked off a goal"];
+    case "replan": return [ICONS.plan, "Made a new plan"];
+    default: return [ICONS.plan, step.action || "Looked at the screen"];
+  }
+}
+const TRIED = { tap_element: "tap", tap_point: "tap", tap_sequence: "tap", long_press_element: "press", adjust: "set", swipe: "swipe",
+  swipe_points: "swipe", type_text: "type", press_home: "go to the Home Screen", launch_app: "open", open_url: "open", wait: "wait" };
+function triedText(step) {
+  const verb = TRIED[step.action]; if (!verb) return "That did not work";
+  const object = step.action === "launch_app" ? appName(step.input.bundle_id) : step.action === "open_url" ? step.input.url
+    : step.action === "type_text" ? `“${step.input.text}”` : target(step) || "";
+  return `Could not ${verb}${object ? ` ${object}` : ""}`;
+}
+function stepHtml(step, { time = true } = {}) {
+  let [icon, what] = describe(step);
+  if (!step.ok && !step.check) what = triedText(step);
+  const reason = step.reason || (step.input && step.input.reason);
+  const failed = !step.ok && !step.check;
+  const error = failed ? String(step.outcome || "").replace(/^error:\s*/, "") : "";
+  const check = step.check ? `<div class="check ${step.check.verified ? "ok" : "no"}">${step.check.verified ? "✓ Confirmed on screen" : "✗ Not confirmed"} — ${esc(step.check.reason)}</div>` : "";
+  return `<li class="${failed ? "bad" : ""}"><div class="ic">${failed ? ICONS.bad : icon}</div><div class="what">${esc(what)}</div>
+    <div class="t">${time && step.seconds != null ? `${step.seconds}s` : ""}</div>
+    ${reason && step.action !== "finish" ? `<div class="why">${esc(reason)}</div>` : ""}${error ? `<div class="err">${esc(error)}</div>` : ""}${check}</li>`;
+}
+const goalsHtml = (plan) => (plan || []).map((g) => `<li class="${g.done ? "done" : ""}"><span>${esc(g.goal)}${g.done && g.evidence ? ` <span class="tiny muted">— ${esc(g.evidence)}</span>` : ""}</span></li>`).join("");
+
+// ---------- devices and connection ----------
 async function loadDevices() {
+  try { state.devices = await api("/api/devices"); } catch (e) { toast(e.message); return; }
   const select = $("device");
+  select.innerHTML = state.devices.map((d) =>
+    `<option value="${esc(d.udid)}">${esc(d.name)} · ${d.kind === "device" ? "iPhone" : "Simulator"}${d.ready ? "" : " (off)"}</option>`).join("");
+  const pick = device() || state.devices.find((d) => d.runner) || state.devices.find((d) => d.ready) || state.devices[0];
+  if (pick) { state.udid = pick.udid; select.value = pick.udid; }
+  renderConnection();
+}
+function renderConnection() {
+  const d = device(), on = d && d.runner;
+  document.querySelectorAll(".toolbar button").forEach((b) => (b.disabled = !on || state.starting));
+  $("conn-dot").className = `dot ${state.starting ? "busy" : on ? "on" : ""}`;
+  $("conn-label").textContent = !d ? "" : state.starting ? "Connecting…" : on ? "Connected" : d.ready ? "Not connected" : isPhone(d) ? "Not reachable" : "Turned off";
+  $("conn-toggle").textContent = on ? "Disconnect" : "Connect";
+  $("ask").textContent = `What should ${d ? d.name : "the iPhone"} do?`;
+  $("conn-toggle").hidden = !d || state.starting;
+}
+$("device").onchange = () => {
+  state.udid = $("device").value;
+  $("screen-img").removeAttribute("src"); if (state.screenUrl) URL.revokeObjectURL(state.screenUrl); state.screenUrl = null;
+  renderConnection(); showOverlay(); loadSetup();
+};
+async function connect(start) {
+  const d = device(); if (!d) return;
+  if (start) { state.starting = true; renderConnection(); showOverlay(); }
   try {
-    const devices = await api("/api/devices");
-    const previous = state.udid;
-    select.innerHTML = devices.map((d) =>
-      `<option value="${esc(d.udid)}">${d.ready ? "●" : "○"} ${esc(d.name)} — ${d.kind === "device" ? "iPhone" : "simulator"} ${esc(d.runtime)}</option>`).join("");
-    const pick = devices.find((d) => d.udid === previous) || devices.find((d) => d.runner) || devices.find((d) => d.ready) || devices[0];
-    if (pick) { select.value = pick.udid; selectDevice(pick.udid, devices); }
+    if (start && !d.ready && d.kind === "simulator") await api("/api/setup/boot", { method: "POST", body: { device: d.udid } });
+    await api(`/api/devices/${encodeURIComponent(d.udid)}/runner`, { method: "POST", body: { action: start ? "start" : "stop" } });
   } catch (e) { toast(e.message); }
+  state.starting = false; await loadDevices(); loadSetup();
 }
-function selectDevice(udid, devices) {
-  state.udid = udid;
-  const d = (devices || []).find((x) => x.udid === udid);
-  $("runner-state").textContent = d ? (d.runner ? "runner on" : "runner off") : "";
-  $("runner-toggle").textContent = d && d.runner ? "Stop the runner" : "Start the runner";
-  $("runner-toggle").dataset.action = d && d.runner ? "stop" : "start";
-}
-$("device").onchange = () => { state.udid = $("device").value; loadDevices(); loadSetup(); };
-$("refresh-devices").onclick = loadDevices;
-async function runner(action) {
-  const button = $("runner-toggle"); button.disabled = true;
-  $("runner-state").textContent = action === "start" ? "starting… (may build first; keep the iPhone unlocked)" : "stopping…";
-  try { await api(`/api/devices/${encodeURIComponent(state.udid)}/runner`, { method: "POST", body: { action } }); }
-  catch (e) { toast(e.message); }
-  button.disabled = false; loadDevices();
-}
-$("runner-toggle").onclick = () => runner($("runner-toggle").dataset.action);
-$("overlay-start").onclick = () => runner("start");
+$("conn-toggle").onclick = () => connect(!(device() && device().runner));
+$("overlay-action").onclick = () => connect(true);
 
-let screenUrl = null;
+// ---------- the live screen ----------
+function showOverlay(error) {
+  const d = device();
+  let title = "", text = "", spin = false, action = false;
+  if (state.starting) {
+    spin = true; title = `Connecting to ${d ? d.name : "the device"}…`;
+    text = isPhone(d) ? "Keep the iPhone unlocked. If it asks for Face ID to allow automation, accept. The first time takes a few minutes."
+                      : "The first time takes a few minutes: Ghosthand builds its helper app.";
+  } else if (!d) { title = "No device"; text = "Connect an iPhone with a cable, or install a simulator in Xcode."; }
+  else if (!d.runner) { title = d.ready ? "Not connected" : isPhone(d) ? "iPhone not reachable" : "Simulator is off";
+    text = isPhone(d) && !d.ready ? "Connect it with a cable and unlock it." : `Connect to see and control ${d.name} here.`;
+    action = d.ready || !isPhone(d); }
+  else if (error) { title = "Screen unavailable"; text = error; }
+  else { $("overlay").hidden = true; return; }
+  $("overlay-title").textContent = title; $("overlay-text").textContent = text;
+  $("overlay-spin").hidden = !spin; $("overlay-action").hidden = !action; $("overlay").hidden = false;
+}
 async function pollScreen() {
-  if (state.live && state.udid && !document.hidden) {
+  const d = device();
+  if (state.live && d && d.runner && !state.starting && !document.hidden) {
     try {
-      const blob = await api(`/api/devices/${encodeURIComponent(state.udid)}/screen.jpg`);
+      const blob = await api(`/api/devices/${encodeURIComponent(d.udid)}/screen.jpg`);
+      if (d.udid !== state.udid) throw Object.assign(new Error("switched"), { stale: true });  // a late frame from the previous device
       const url = URL.createObjectURL(blob);
       $("screen-img").src = url;
-      if (screenUrl) URL.revokeObjectURL(screenUrl);
-      screenUrl = url;
-      $("screen-overlay").hidden = true;
+      if (state.screenUrl) URL.revokeObjectURL(state.screenUrl);
+      state.screenUrl = url; $("overlay").hidden = true;
     } catch (e) {
-      $("overlay-text").textContent = e.status === 409 ? e.message : `Screen unavailable: ${e.message}`;
-      $("overlay-start").hidden = e.status !== 409;
-      $("screen-overlay").hidden = false;
+      if (!e.stale) { if (e.status === 409) await loadDevices(); showOverlay(e.message); }
     }
-  }
+  } else if (!d || !d.runner || state.starting) { showOverlay(); }
   setTimeout(pollScreen, 500);
 }
-$("live-toggle").onclick = () => {
+$("screen-img").onload = () => {
+  const img = $("screen-img"), landscape = img.naturalWidth > img.naturalHeight;
+  $("phone").style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+  $("phone").classList.toggle("landscape", landscape);
+};
+$("btn-live").onclick = () => {
   state.live = !state.live;
-  $("live-toggle").textContent = state.live ? "⏸ Pause" : "▶ Live";
-  $("live-toggle").setAttribute("aria-pressed", state.live);
+  $("btn-live").setAttribute("aria-pressed", String(!state.live));
+  $("btn-live").title = state.live ? "Pause the live screen" : "Resume the live screen";
+  $("btn-live").innerHTML = state.live ? '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
+                                        : '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5l12 7-12 7z"/></svg>';
+};
+$("btn-shot").onclick = () => {
+  if (!state.screenUrl) return toast("Nothing on screen yet.");
+  const a = document.createElement("a"); a.href = state.screenUrl;
+  a.download = `${(device() || {}).name || "screen"} ${new Date().toLocaleString().replace(/[/:]/g, "-")}.jpg`; a.click();
 };
 
+// Pointer on the phone: click = tap, hold = long press, drag = swipe, wheel = scroll.
 function toPoint(event) {
   const img = $("screen-img"), rect = img.getBoundingClientRect();
   const scale = Math.min(rect.width / img.naturalWidth, rect.height / img.naturalHeight);
-  const offsetX = (rect.width - img.naturalWidth * scale) / 2, offsetY = (rect.height - img.naturalHeight * scale) / 2;
-  return { x: (event.clientX - rect.left - offsetX) / scale, y: (event.clientY - rect.top - offsetY) / scale };
+  const ox = (rect.width - img.naturalWidth * scale) / 2, oy = (rect.height - img.naturalHeight * scale) / 2;
+  return { x: (event.clientX - rect.left - ox) / scale, y: (event.clientY - rect.top - oy) / scale,
+           px: event.clientX - $("phone").getBoundingClientRect().left - 11, py: event.clientY - $("phone").getBoundingClientRect().top - 11 };
 }
+function ripple(p) { const r = document.createElement("div"); r.className = "ripple"; r.style.left = `${p.px}px`; r.style.top = `${p.py}px`;
+  $("phone").appendChild(r); setTimeout(() => r.remove(), 500); }
 async function act(body) {
-  try { await api(`/api/devices/${encodeURIComponent(state.udid)}/action`, { method: "POST", body }); }
+  const d = device(); if (!d || !d.runner) return;
+  try { await api(`/api/devices/${encodeURIComponent(d.udid)}/action`, { method: "POST", body }); }
   catch (e) { toast(e.message); }
 }
 let gesture = null;
 $("screen-img").addEventListener("pointerdown", (e) => {
   if (!$("screen-img").naturalWidth) return;
-  gesture = { start: toPoint(e), time: performance.now() };
-  $("screen-img").setPointerCapture(e.pointerId);
+  gesture = { start: toPoint(e), time: performance.now() }; $("screen-img").setPointerCapture(e.pointerId);
 });
 $("screen-img").addEventListener("pointerup", (e) => {
   if (!gesture) return;
-  const end = toPoint(e), held = (performance.now() - gesture.time) / 1000;
-  const moved = Math.hypot(end.x - gesture.start.x, end.y - gesture.start.y);
-  const { start } = gesture; gesture = null;
-  if (moved < 8) act({ type: "tap", x: start.x, y: start.y, duration: held > 0.6 ? held : null });
+  const end = toPoint(e), held = (performance.now() - gesture.time) / 1000, { start } = gesture; gesture = null;
+  if (Math.hypot(end.x - start.x, end.y - start.y) < 8) { ripple(start); act({ type: "tap", x: start.x, y: start.y, duration: held > 0.6 ? held : null }); }
   else act({ type: "swipe", fromX: start.x, fromY: start.y, toX: end.x, toY: end.y, duration: Math.min(Math.max(held, 0.1), 1.5) });
 });
-document.querySelectorAll("[data-press]").forEach((b) => (b.onclick = () => act({ type: "press", button: b.dataset.press })));
+let wheel = { sum: 0, busy: false };
+$("screen-img").addEventListener("wheel", (e) => {
+  e.preventDefault(); if (wheel.busy) return;
+  wheel.sum += e.deltaY; clearTimeout(wheel.timer); wheel.timer = setTimeout(() => (wheel.sum = 0), 200);
+  if (Math.abs(wheel.sum) < 60) return;
+  const img = $("screen-img"), cx = img.naturalWidth / 2, cy = img.naturalHeight / 2, d = Math.sign(wheel.sum) * img.naturalHeight * 0.22;
+  wheel.sum = 0; wheel.busy = true;
+  act({ type: "swipe", fromX: cx, fromY: cy + d, toX: cx, toY: cy - d, duration: 0.25 }).finally(() => setTimeout(() => (wheel.busy = false), 350));
+}, { passive: false });
+$("btn-home").onclick = () => act({ type: "press", button: "home" });
+function popover(button, form) {
+  button.onclick = () => { const open = form.hidden; document.querySelectorAll(".popover form").forEach((f) => (f.hidden = true));
+    document.querySelectorAll(".popover > button").forEach((b) => b.setAttribute("aria-expanded", "false"));
+    form.hidden = !open; button.setAttribute("aria-expanded", String(open)); if (open) form.querySelector("input").focus(); };
+}
+popover($("btn-type"), $("type-form")); popover($("btn-open"), $("open-form"));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".popover form").forEach((f) => (f.hidden = true)); });
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".popover")) document.querySelectorAll(".popover form").forEach((f) => (f.hidden = true)); });
 $("type-form").onsubmit = (e) => { e.preventDefault(); const t = $("type-text").value; if (t) { act({ type: "type", text: t }); $("type-text").value = ""; } };
-$("launch-form").onsubmit = (e) => {
-  e.preventDefault(); const v = $("launch-id").value.trim(); if (!v) return;
-  act(v.includes("://") ? { type: "open_url", url: v } : { type: "launch", bundleId: v });
+$("open-form").onsubmit = (e) => {
+  e.preventDefault(); const v = $("open-text").value.trim(); if (!v) return;
+  // A link, an app by name ("Settings"), a bundle ID ("com.apple.Preferences"), or a website ("apple.com").
+  const byName = Object.entries(APPS).find(([, n]) => n.toLowerCase() === v.toLowerCase());
+  const bundleId = /^(com|org|io|net|dev|app)\.[\w-]+(\.[\w-]+)+$/i.test(v);
+  let body;
+  if (v.includes("://")) body = { type: "open_url", url: v };
+  else if (byName) body = { type: "launch", bundleId: byName[0] };
+  else if (bundleId) body = { type: "launch", bundleId: v };
+  else if (/^[^\s]+\.[a-z]{2,}(\/\S*)?$/i.test(v)) body = { type: "open_url", url: `https://${v}` };
+  else return toast(`No app named “${v}”. Use its bundle ID (com.example.app) or a link.`);
+  act(body); $("open-text").value = ""; $("open-form").hidden = true;
 };
 
-document.querySelectorAll("[role=tab]").forEach((tab) => (tab.onclick = () => {
-  document.querySelectorAll("[role=tab]").forEach((t) => t.setAttribute("aria-selected", t === tab));
-  ["agent", "traces", "elements"].forEach((name) => ($(`tab-${name}`).hidden = name !== tab.dataset.tab));
-  if (tab.dataset.tab === "traces") loadTraces();
-  if (tab.dataset.tab === "elements") loadElements();
-}));
+// ---------- setup ----------
+const ACTIONS = { boot: "Turn on the simulator", start_runner: "Connect" };
+async function loadSetup() {
+  try { state.setup = await api(`/api/setup${state.udid ? `?device=${encodeURIComponent(state.udid)}` : ""}`); }
+  catch (e) { return; }
+  const setup = state.setup, key = setup.checks.find((c) => c.id === "key"), keyOk = key && key.ok;
+  renderBlocked();
+  // Only what is left to do. Connecting alone is not a setup step: the phone shows its own Connect button.
+  const todo = setup.checks.filter((c) => !c.ok && c.id !== "runner");
+  $("setup").hidden = !todo.length;
+  if (!todo.length || (document.activeElement && document.activeElement.id === "key-input")) return;
+  const done = setup.checks.filter((c) => c.ok).length;
+  $("setup-title").textContent = todo.length === 1 && todo[0].id === "key" ? "One more thing before the first task" : "Getting started";
+  $("setup-note").textContent = `${done} of ${setup.checks.length} ready${setup.device ? ` · ${setup.device.name}` : ""}`;
+  $("setup-checks").innerHTML = todo.map((c) => {
+    const mark = c.ok ? ["ok", "✓"] : c.action || !c.required ? ["todo", ""] : ["bad", "!"];
+    let body = "";
+    if (!c.ok && c.action === "set_key") {
+      body = `<form id="key-form"><input type="password" id="key-input" placeholder="sk-ant-…" autocomplete="off" aria-label="Anthropic API key">
+        <button class="btn primary">Save</button></form>
+        <div class="tiny muted">Create one at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>.
+        It is checked, then kept in the macOS Keychain; it only ever goes to Anthropic.</div>`;
+    } else if (!c.ok && ACTIONS[c.action]) {
+      body = `<div><button class="btn primary" data-setup="${esc(c.action)}">${ACTIONS[c.action]}</button></div>`;
+    } else if (!c.ok && c.fix) {
+      body = `<div class="small">${esc(c.fix)}</div><div class="tiny muted">This turns green by itself once done.</div>`;
+    }
+    const title = c.id === "key" ? "Anthropic API key, for tasks in plain words" : c.title;
+    return `<li><span class="mark ${mark[0]}">${mark[1]}</span><div class="body"><div><strong>${esc(title)}</strong>
+      ${c.ok || c.id !== "key" ? `<span class="small muted">${esc(c.detail)}</span>` : ""}</div>${body}</div></li>`;
+  }).join("");
+  $("setup-checks").querySelectorAll("[data-setup]").forEach((b) => (b.onclick = () => setupAction(b)));
+  const form = $("key-form");
+  if (form) form.onsubmit = async (e) => {
+    e.preventDefault();
+    const button = form.querySelector("button"); button.disabled = true; button.innerHTML = '<div class="spinner"></div> Checking';
+    try { await api("/api/key", { method: "PUT", body: { key: $("key-input").value } }); $("key-input").value = ""; toast("Key saved in the Keychain."); }
+    catch (err) { toast(err.message); }
+    $("key-input").blur(); button.disabled = false; button.textContent = "Save"; loadSetup();
+  };
+}
+async function setupAction(button) {
+  const action = button.dataset.setup; $("setup-error").hidden = true;
+  if (action === "start_runner") { button.disabled = true; await connect(true); return; }
+  button.disabled = true; button.innerHTML = '<div class="spinner"></div> Turning on…';
+  try { await api("/api/setup/boot", { method: "POST", body: { device: state.setup.device.udid } }); }
+  catch (e) { $("setup-error").textContent = e.message; $("setup-error").hidden = false; }
+  await loadDevices(); loadSetup();
+}
+(function pollSetup() { if (!document.hidden && !$("setup").hidden && !state.starting) loadSetup(); setTimeout(pollSetup, 4000); })();
 
-document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => {
-  state.mode = b.dataset.mode;
-  document.querySelectorAll("[data-mode]").forEach((x) => x.setAttribute("aria-pressed", x === b));
-}));
+// ---------- tasks ----------
+const SUGGESTIONS = ["Turn on dark mode", "Open Safari and go to apple.com", "Make the text bigger", "Create a contact named Ada Lovelace", "What version of iOS is this?"];
+$("chips").innerHTML = SUGGESTIONS.map((s) => `<button type="button" class="chip">${esc(s)}</button>`).join("");
+$("chips").querySelectorAll(".chip").forEach((c) => (c.onclick = () => { $("task-text").value = c.textContent; $("task-text").focus(); }));
+function blockedReason() {
+  const s = state.setup; if (!s) return "";
+  if (state.current && RUNNING.includes(state.current.status)) return "";
+  const key = s.checks.find((c) => c.id === "key");
+  const broken = s.checks.find((c) => c.required && !c.ok && c.id !== "runner");
+  if (broken) return `First: ${broken.title.toLowerCase()} — see Getting started above.`;
+  if (key && !key.ok) return "Add your Anthropic API key above to run tasks.";
+  return "";
+}
+function renderBlocked() {
+  const why = blockedReason(), running = state.current && RUNNING.includes(state.current.status);
+  $("task-blocked").textContent = why; $("task-blocked").hidden = !why;
+  $("task-run").disabled = Boolean(why) || running;
+  $("task-run").textContent = running ? "Working…" : "Run";
+}
+$("task-text").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("task-form").requestSubmit(); }
+});
 $("task-form").onsubmit = async (e) => {
   e.preventDefault();
+  const text = $("task-text").value.trim(); if (!text || $("task-run").disabled) return;
   $("task-error").hidden = true; $("task-run").disabled = true;
   try {
-    const task = await api("/api/tasks", { method: "POST", body: {
-      task: $("task-text").value, device: state.udid, mode: state.mode,
-      maxSteps: Number($("max-steps").value) || 30 } });
-    state.currentTask = task.runId; renderTask(task); loadTasks();
+    const task = await api("/api/tasks", { method: "POST", body: { task: text, device: state.udid,
+      mode: $("reliable").checked ? "reliable" : "fast", maxSteps: Number($("max-steps").value) || 30 } });
+    state.current = { ...task, startedAt: Date.now() }; $("task-text").value = ""; renderRun(); loadRecent();
   } catch (err) { $("task-error").textContent = err.message; $("task-error").hidden = false; }
-  $("task-run").disabled = false;
+  renderBlocked();
 };
-function stepHtml(s) {
-  const check = s.check ? `<div class="badge ${s.check.verified ? "ok" : "no"}">${s.check.verified ? "✓" : "✗"} ${esc(s.check.reason)}</div>` : "";
-  return `<div class="step ${s.ok ? "" : "bad"}"><div class="head">${s.number}. ${esc(s.action)}(${esc(args(s.input))})</div>
-    ${s.reason ? `<div class="small muted">${esc(s.reason)}</div>` : ""}
-    ${!s.check && !s.ok ? `<div class="small error-text">${esc(s.outcome)}</div>` : ""}${check}</div>`;
+function renderRun() {
+  const t = state.current; $("run").hidden = !t; if (!t) return;
+  const running = RUNNING.includes(t.status), steps = t.steps || [];
+  $("task-form").hidden = running;  // one task at a time: while it runs, its steps get the room
+  badge($("run-badge"), t.status);
+  $("run-task").textContent = t.task;
+  const elapsed = running && t.startedAt ? (Date.now() - t.startedAt) / 1000 : t.seconds;
+  $("run-meta").textContent = [running ? VERDICT[t.status] : null, `${steps.length} step${steps.length === 1 ? "" : "s"}`, duration(elapsed)].filter(Boolean).join(" · ");
+  $("run-stop").hidden = t.status !== "running";
+  $("run-result").hidden = running || !t.summary;
+  $("run-result").className = `result ${t.status}`;
+  $("run-result").innerHTML = `<strong>${VERDICT[t.status] || t.status}</strong>${esc(t.summary)}`;
+  $("run-goals").hidden = !(t.plan && t.plan.length); $("run-goals").innerHTML = goalsHtml(t.plan);
+  const shown = steps.filter((s) => s.action !== "finish"), list = $("run-steps");
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  list.innerHTML = shown.map((s) => stepHtml(s)).join("") +
+    (running ? `<li class="now"><div class="ic"><div class="spinner"></div></div><div class="what muted">${shown.length ? "Looking at the screen…" : "Reading the screen and planning…"}</div><div></div></li>` : "");
+  if (atEnd) list.scrollTop = list.scrollHeight;
+  $("run-after").hidden = running;
+  renderBlocked();
 }
-function planHtml(plan) { return (plan || []).map((c) => `<li class="${c.done ? "done" : ""}">${esc(c.goal)} <span class="muted small">— ${esc(c.evidence)}</span></li>`).join(""); }
-function renderTask(t) {
-  $("current").hidden = false;
-  pill($("cur-status"), t.status);
-  $("cur-task").textContent = t.task;
-  $("cur-cancel").hidden = t.status !== "running";
-  $("cur-plan").innerHTML = planHtml(t.plan);
-  $("cur-summary").textContent = t.summary || "";
-  $("cur-steps").innerHTML = (t.steps || []).slice().reverse().map(stepHtml).join("");
-}
-async function pollTask() {
-  if (state.currentTask) {
-    try {
-      const t = await api(`/api/tasks/${state.currentTask}`); renderTask(t);
-      if (!["running", "cancelling"].includes(t.status)) { state.currentTask = null; loadTasks(); }
-    } catch (e) { state.currentTask = null; }
+(async function pollRun() {
+  const t = state.current;
+  if (t && RUNNING.includes(t.status)) {
+    try { const fresh = await api(`/api/tasks/${t.runId}`); state.current = { ...fresh, startedAt: t.startedAt }; renderRun();
+      if (!RUNNING.includes(fresh.status)) loadRecent(); } catch (e) { /* keep the last view */ }
   }
-  setTimeout(pollTask, 1000);
-}
-$("cur-cancel").onclick = async () => { if (state.currentTask) await api(`/api/tasks/${state.currentTask}/cancel`, { method: "POST", body: {} }).catch((e) => toast(e.message)); };
-async function loadTasks() {
-  const tasks = await api("/api/tasks").catch(() => []);
-  $("task-list").innerHTML = tasks.map((t) =>
-    `<button data-run="${esc(t.runId)}"><span class="pill ${t.status}">${STATUS[t.status] || t.status}</span><span class="t">${esc(t.task)}</span><span class="small muted">${t.stepCount} steps</span></button>`).join("")
-    || `<div class="small muted">No tasks yet.</div>`;
-  $("task-list").querySelectorAll("[data-run]").forEach((b) => (b.onclick = async () => {
-    state.currentTask = b.dataset.run; renderTask(await api(`/api/tasks/${b.dataset.run}`));
-  }));
-}
+  setTimeout(pollRun, 1000);
+})();
+setInterval(() => { if (state.current && RUNNING.includes(state.current.status)) renderRun(); }, 1000);
+$("run-stop").onclick = async () => { if (state.current) await api(`/api/tasks/${state.current.runId}/cancel`, { method: "POST", body: {} }).catch((e) => toast(e.message)); };
+$("run-again").onclick = () => { if (state.current) { $("task-text").value = state.current.task; $("task-form").requestSubmit(); } };
+$("run-trace").onclick = () => { if (state.current) { selectTab("history"); openTrace(state.current.runId); } };
 
-async function loadTraces() {
-  $("replay").hidden = true; $("trace-list").hidden = false;
+// ---------- history ----------
+function rowHtml(t) {
+  return `<button data-run="${esc(t.run_id)}"><span class="mini ${t.status}">${MARK[t.status] || ""}</span><span class="t">${esc(t.task)}</span>
+    <span class="m">${[ago(t.started_at), t.steps != null ? `${t.steps} steps` : "", duration(t.seconds)].filter(Boolean).join(" · ")}</span></button>`;
+}
+async function loadRecent() {
+  const traces = await api("/api/traces").catch(() => []);
+  state.traces = traces;
+  $("recent").innerHTML = traces.slice(0, 5).map(rowHtml).join("") || `<div class="empty">Your tasks will appear here.</div>`;
+  $("recent-all").hidden = traces.length <= 5;
+  $("recent").querySelectorAll("[data-run]").forEach((b) => (b.onclick = () => { selectTab("history"); openTrace(b.dataset.run); }));
+}
+async function loadHistory() {
+  $("replay").hidden = true; $("history-card").hidden = false;
   const traces = await api("/api/traces").catch((e) => (toast(e.message), []));
-  $("trace-list").innerHTML = traces.map((t) =>
-    `<button data-trace="${esc(t.run_id)}"><span class="pill ${t.status}">${STATUS[t.status] || t.status}</span><span class="t">${esc(t.task)}</span><span class="small muted">${esc(t.mode || "fast")} · ${t.steps ?? "?"} steps · ${esc((t.started_at || "").replace("T", " "))}</span></button>`).join("")
-    || `<div class="small muted">No traces yet: run a task.</div>`;
-  $("trace-list").querySelectorAll("[data-trace]").forEach((b) => (b.onclick = () => openTrace(b.dataset.trace)));
+  $("history").innerHTML = traces.map(rowHtml).join("") || `<div class="empty">No runs yet. Describe a task on the Task tab.</div>`;
+  $("history").querySelectorAll("[data-run]").forEach((b) => (b.onclick = () => openTrace(b.dataset.run)));
 }
 async function openTrace(id) {
-  state.trace = await api(`/api/traces/${id}`); state.step = 0;
-  $("trace-list").hidden = true; $("replay").hidden = false;
-  $("replay-title").textContent = state.trace.task;
-  pill($("replay-status"), state.trace.status);
-  $("replay-summary").textContent = `${state.trace.summary || ""} — ${state.trace.seconds ?? "?"} s, model ${state.trace.model || "?"}`;
-  $("replay-plan").innerHTML = planHtml(state.trace.plan);
-  $("replay-range").max = Math.max(state.trace.steps_detail.length - 1, 0);
+  try { state.trace = await api(`/api/traces/${id}`); } catch (e) { toast(e.message); return; }
+  state.step = 0; $("history-card").hidden = true; $("replay").hidden = false;
+  const t = state.trace;
+  badge($("replay-badge"), t.status); $("replay-task").textContent = t.task;
+  $("replay-meta").textContent = [ago(t.started_at), t.device, duration(t.seconds)].filter(Boolean).join(" · ");
+  $("replay-result").className = `result ${t.status}`;
+  $("replay-result").innerHTML = `<strong>${VERDICT[t.status] || t.status}</strong>${esc(t.summary || "")}`;
+  $("replay-goals").innerHTML = goalsHtml(t.plan); $("replay-goals").hidden = !(t.plan && t.plan.length);
+  const steps = t.steps_detail;
+  $("replay-steps").innerHTML = steps.map((s, i) => stepHtml(s).replace("<li", `<li data-step="${i}"`)).join("")
+    || `<li><div></div><div class="muted">No steps were recorded.</div></li>`;
+  $("replay-steps").querySelectorAll("[data-step]").forEach((li) => (li.onclick = () => { state.step = Number(li.dataset.step); showStep(); }));
   showStep();
 }
 function showStep() {
-  const steps = state.trace.steps_detail; if (!steps.length) { $("replay-step").textContent = "No steps."; return; }
+  const steps = state.trace.steps_detail; if (!steps.length) return;
   const s = steps[state.step];
   $("replay-img").src = `/api/traces/${state.trace.run_id}/${s.screenshot}`;
-  $("replay-range").value = state.step;
-  $("replay-step").innerHTML = `<div class="small muted">Step ${state.step + 1} / ${steps.length} · ${esc(s.app)} · ${s.seconds}s</div>${stepHtml(s)}<div class="small muted">→ ${esc(s.outcome)}</div>`;
+  $("replay-img").onload = () => { const i = $("replay-img"); i.style.aspectRatio = `${i.naturalWidth} / ${i.naturalHeight}`; };
+  $("replay-count").textContent = `Step ${state.step + 1} of ${steps.length}`;
+  $("replay-prev").disabled = state.step === 0; $("replay-next").disabled = state.step === steps.length - 1;
+  $("replay-steps").querySelectorAll("[data-step]").forEach((li) => li.classList.toggle("active", Number(li.dataset.step) === state.step));
+  const active = $("replay-steps").querySelector(".active"); if (active) active.scrollIntoView({ block: "nearest" });
 }
 $("replay-prev").onclick = () => { if (state.step > 0) { state.step--; showStep(); } };
 $("replay-next").onclick = () => { if (state.step < state.trace.steps_detail.length - 1) { state.step++; showStep(); } };
-$("replay-range").oninput = () => { state.step = Number($("replay-range").value); showStep(); };
-$("replay-back").onclick = loadTraces;
+$("replay-back").onclick = loadHistory;
+$("recent-all").onclick = () => selectTab("history");
 document.addEventListener("keydown", (e) => {
-  if ($("replay").hidden || e.target.matches("input, textarea")) return;
+  if ($("replay").hidden || $("view-history").hidden || e.target.matches("input, textarea")) return;
   if (e.key === "ArrowLeft") $("replay-prev").click();
   if (e.key === "ArrowRight") $("replay-next").click();
 });
 
+// ---------- inspector and tabs ----------
 async function loadElements() {
+  const d = device(); if (!d || !d.runner) { $("elements-text").textContent = "Connect to a device to see its elements."; return; }
+  $("elements-text").textContent = "Reading the screen…";
   try {
-    const data = await api(`/api/devices/${encodeURIComponent(state.udid)}/elements`);
-    $("elements-app").textContent = data.app + (data.locked ? " — iPhone locked" : "");
-    $("elements-text").textContent = data.text;
+    const data = await api(`/api/devices/${encodeURIComponent(d.udid)}/elements`);
+    $("elements-app").textContent = appName(data.app) + (data.locked ? " · locked" : "");
+    $("elements-text").textContent = data.text || "No elements.";
   } catch (e) { $("elements-text").textContent = e.message; }
 }
 $("elements-refresh").onclick = loadElements;
-
-// Getting started: what is left before a first task, ticked off as it gets done.
-const ACTIONS = { boot: "Start the simulator", start_runner: "Start Ghosthand on the device" };
-state.setupBusy = false;
-async function loadSetup() {
-  let setup;
-  try { setup = await api(`/api/setup${state.udid ? `?device=${encodeURIComponent(state.udid)}` : ""}`); }
-  catch (e) { return; }
-  const keyCheck = setup.checks.find((c) => c.id === "key");
-  const done = setup.ready && keyCheck && keyCheck.ok;
-  $("setup").hidden = done;
-  if (done || state.setupBusy) return;
-  $("setup-title").textContent = setup.ready ? "One more thing for the agent" : "Getting started";
-  $("setup-note").textContent = setup.device ? `${setup.device.name} · ${setup.device.kind === "device" ? "iPhone" : "simulator"}` : "";
-  const typing = document.activeElement && document.activeElement.id === "key-input";
-  if (typing) return;  // do not wipe a key being pasted
-  $("setup-checks").innerHTML = setup.checks.filter((c) => !(setup.ready && c.required)).map((c) => {
-    const mark = c.ok ? ["ok", "✓"] : (c.action || !c.required) ? ["todo", "○"] : ["bad", "✗"];
-    let todo = "";
-    if (!c.ok && c.action === "set_key") {
-      todo = `<form id="key-form"><input type="password" id="key-input" placeholder="sk-ant-…" autocomplete="off" aria-label="Anthropic API key">
-        <button class="primary">Save in the Keychain</button></form>
-        <div class="small muted">${esc(c.fix)} The key is checked, then kept in the macOS Keychain; it never leaves this Mac except to Anthropic.</div>`;
-    } else if (!c.ok && ACTIONS[c.action]) {
-      todo = `<div><button class="primary" data-setup-action="${esc(c.action)}">${ACTIONS[c.action]}</button></div>`;
-    } else if (!c.ok && c.fix) {
-      todo = `<div class="fix">${esc(c.fix)}</div><div class="small muted">This is ticked off by itself once done.</div>`;
-    }
-    return `<li><span class="mark ${mark[0]}">${mark[1]}</span><div class="body"><div><strong>${esc(c.title)}</strong> <span class="small muted">${esc(c.detail)}</span></div>${todo}</div></li>`;
-  }).join("");
-  $("setup-checks").querySelectorAll("[data-setup-action]").forEach((b) => (b.onclick = () => setupAction(b, b.dataset.setupAction, setup.device)));
-  const form = $("key-form");
-  if (form) form.onsubmit = async (e) => {
-    e.preventDefault();
-    const button = form.querySelector("button"); button.disabled = true; button.textContent = "Checking…";
-    try { await api("/api/key", { method: "PUT", body: { key: $("key-input").value } }); $("key-input").value = ""; toast("Key saved in the Keychain."); }
-    catch (err) { toast(err.message); }
-    $("key-input").blur(); button.disabled = false; loadSetup();
-  };
+function selectTab(name) {
+  document.querySelectorAll("[role=tab]").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
+  ["task", "history", "inspect"].forEach((n) => ($(`view-${n}`).hidden = n !== name));
+  if (name === "history") loadHistory();
+  if (name === "inspect") loadElements();
 }
-async function setupAction(button, action, device) {
-  state.setupBusy = true; button.disabled = true; $("setup-error").hidden = true;
-  button.textContent = action === "boot" ? "Starting the simulator…" : "Starting… (a few minutes the first time; keep the iPhone unlocked)";
-  try {
-    if (action === "boot") await api("/api/setup/boot", { method: "POST", body: { device: device.udid } });
-    else await api(`/api/devices/${encodeURIComponent(device.udid)}/runner`, { method: "POST", body: { action: "start" } });
-  } catch (e) { $("setup-error").textContent = e.message; $("setup-error").hidden = false; }
-  state.setupBusy = false; await loadDevices(); loadSetup();
-}
-(function pollSetup() { if (!document.hidden && !$("setup").hidden) loadSetup(); setTimeout(pollSetup, 4000); })();
+document.querySelectorAll("[role=tab]").forEach((tab) => (tab.onclick = () => selectTab(tab.dataset.tab)));
 
-loadDevices().then(() => { pollScreen(); loadTasks(); loadSetup(); });
-pollTask();
+// A task still running from before a reload (or started from another tab) comes back into view.
+async function resumeRun() {
+  const tasks = await api("/api/tasks").catch(() => []);
+  const running = tasks.find((t) => RUNNING.includes(t.status));
+  if (running) { state.current = { ...(await api(`/api/tasks/${running.runId}`)), startedAt: null }; renderRun(); }
+}
+loadDevices().then(() => { pollScreen(); loadSetup(); loadRecent(); resumeRun(); });
 </script>
 </body>
 </html>
