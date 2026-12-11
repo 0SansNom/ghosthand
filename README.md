@@ -14,8 +14,13 @@ Natural-language automation for iOS: an agent (Claude) drives an iOS Simulator o
 ## Quick start
 
 ```bash
-uv run ghosthand start
+uv tool install git+https://github.com/0SansNom/ghosthand   # once: `ghosthand` from any folder
+ghosthand start
 ```
+
+From a clone, `uv tool install .` does the same, and `uv run ghosthand start` works without installing. The installed
+command carries the runner's sources and builds it on first use; `uv tool upgrade ghosthand` updates it, and the
+runner is rebuilt once after an update. `ghosthand mcp install` registers the installed command with Claude Code.
 
 One command checks Xcode, picks the device (your iPhone, or a booted simulator, else it boots one), starts
 Ghosthand on it, asks for an Anthropic API key if there is none, and opens the console. Whatever it cannot do

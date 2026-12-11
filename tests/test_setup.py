@@ -109,3 +109,21 @@ def test_a_face_id_refusal_says_what_to_do(tmp_path):
     log.write_text('Failed to initialize for UI testing: Error Domain=com.apple.LocalAuthentication Code=-4 '
                    '"Authentification annulée."')
     assert any("Face ID" in hint for hint in runner._hints(log))
+
+
+def test_mcp_clients_start_the_server_from_the_checkout_or_the_installed_command(monkeypatch, tmp_path):
+    from ghosthand import cli
+    monkeypatch.setattr(cli, "IN_CHECKOUT", True)
+    assert cli._serve_command()[1:3] == ["--directory", str(cli.PROJECT_ROOT)]
+    monkeypatch.setattr(cli, "IN_CHECKOUT", False)
+    (tmp_path / "ghosthand").write_text("")
+    monkeypatch.setattr(cli.sys, "executable", str(tmp_path / "python"))
+    assert cli._serve_command() == [str(tmp_path / "ghosthand"), "mcp", "serve"]
+
+
+def test_the_runner_project_ships_with_the_package():
+    import tomllib
+    from pathlib import Path
+    project = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
+    assert project["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"] == {
+        "Runner": "ghosthand/runner_project"}

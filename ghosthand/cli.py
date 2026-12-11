@@ -10,7 +10,7 @@ import typer
 from . import physical, runner, simctl
 from .device import Device
 from .errors import GhosthandError
-from .paths import PROJECT_ROOT, RUNNER_PROJECT
+from .paths import IN_CHECKOUT, PROJECT_ROOT, RUNNER_PROJECT
 from .targets import list_apps, list_targets, resolve_target
 from .tree import render
 
@@ -481,8 +481,13 @@ def mcp_install(
 
 
 def _serve_command() -> list[str]:
-    uv = shutil.which("uv") or "uv"
-    return [uv, "--directory", str(PROJECT_ROOT), "run", "ghosthand", "mcp", "serve"]
+    """How an MCP client starts the server: from this checkout with uv, else the installed `ghosthand`."""
+    if IN_CHECKOUT:
+        uv = shutil.which("uv") or "uv"
+        return [uv, "--directory", str(PROJECT_ROOT), "run", "ghosthand", "mcp", "serve"]
+    # The script installed next to this Python (uv tool install puts both in the tool's environment).
+    installed = Path(sys.executable).parent / "ghosthand"
+    return [str(installed) if installed.exists() else shutil.which("ghosthand") or "ghosthand", "mcp", "serve"]
 
 
 # --- benchmark -------------------------------------------------------------------------------------------
