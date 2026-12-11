@@ -8,6 +8,7 @@ from typing import Annotated, Optional
 import typer
 
 from . import apps as apps_module
+from . import recording, settings
 from . import physical, runner, simctl
 from .device import Device
 from .errors import GhosthandError
@@ -25,6 +26,8 @@ bench_app = typer.Typer(help="Benchmark the agent on a simulator, scored by the 
 app.add_typer(bench_app, name="bench")
 key_app = typer.Typer(help="The Anthropic API key the agent uses, kept in the macOS Keychain.", no_args_is_help=True)
 app.add_typer(key_app, name="key")
+record_app = typer.Typer(help="Record a simulator's screen to a video file.", no_args_is_help=True)
+app.add_typer(record_app, name="record")
 
 DeviceOption = Annotated[
     Optional[str],
@@ -267,6 +270,73 @@ def reset(bundle_id: str, device: DeviceOption = None) -> None:
     target = _guard(lambda: resolve_target(device))
     name = _guard(lambda: apps_module.reset(target, bundle_id))
     typer.echo(f"Reset {name} on {target.name}: its next launch is a first launch.")
+
+
+@app.command()
+def rotate(
+    orientation: Annotated[str, typer.Argument(help="portrait, landscape, landscape-left, landscape-right or upside-down.")],
+    device: DeviceOption = None,
+) -> None:
+    """Turn the device."""
+    name = _guard(lambda: settings.orientation(orientation))
+    dev = _device(device)
+    _guard(lambda: dev.client.set_orientation(name))
+    typer.echo(f"Turned to {orientation}.{settings.rotation_note(name, _guard(dev.client.screen))}")
+
+
+# ignore_unknown_options: a negative latitude such as -33.8688,151.2093 is a value, not an option
+@app.command(context_settings={"ignore_unknown_options": True})
+def location(
+    coordinates: Annotated[Optional[str], typer.Argument(help="latitude,longitude, e.g. 48.8584,2.2945.")] = None,
+    clear: Annotated[bool, typer.Option("--clear", help="Stop simulating: back to the real position.")] = False,
+    device: DeviceOption = None,
+) -> None:
+    """Simulate where the device is, while the runner runs. No argument: show the simulated location."""
+    point = _guard(lambda: settings.coordinates(coordinates)) if coordinates else None
+    dev = _device(device)
+    if clear:
+        _guard(dev.client.clear_location)
+        typer.echo("No simulated location: apps see the device's own position again.")
+    elif point:
+        _guard(lambda: dev.client.set_location(*point))
+        typer.echo(f"Apps now see the device at {point[0]}, {point[1]}.")
+    else:
+        now = _guard(dev.client.location)
+        typer.echo(f"Simulated: {now['latitude']}, {now['longitude']}" if now["simulated"] else "No simulated location.")
+
+
+@app.command()
+def clipboard(
+    text: Annotated[Optional[str], typer.Argument(help="Text to put on the clipboard. None: print what is on it.")] = None,
+    device: DeviceOption = None,
+) -> None:
+    """Read or set the device's clipboard."""
+    dev = _device(device)
+    if text is None:
+        content = _guard(dev.client.clipboard)
+        typer.echo(content if content is not None else "(the clipboard holds no text)")
+    else:
+        _guard(lambda: dev.client.set_clipboard(text))
+        typer.echo("Copied to the device's clipboard.")
+
+
+@record_app.command("start")
+def record_start(
+    path: Annotated[Optional[Path], typer.Argument(help="A .mp4 or .mov file. Default: in ~/.ghosthand/recordings.")] = None,
+    device: DeviceOption = None,
+) -> None:
+    """Start recording a simulator's screen; it goes on until `record stop`."""
+    target = _guard(lambda: resolve_target(device))
+    started = _guard(lambda: recording.start(target, path))
+    typer.echo(f"Recording {target.name} to {started.path}. Stop with `ghosthand record stop`.")
+
+
+@record_app.command("stop")
+def record_stop(device: DeviceOption = None) -> None:
+    """Stop the recording and finish the video file."""
+    target = _guard(lambda: resolve_target(device))
+    path, seconds = _guard(lambda: recording.stop(target))
+    typer.echo(f"Saved {seconds:.0f} s of video to {path}")
 
 
 @app.command("quit")

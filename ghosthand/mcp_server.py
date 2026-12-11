@@ -7,7 +7,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel
 
-from . import apps, observe, runner, simctl
+from . import apps, observe, recording, runner, settings, simctl
 from .errors import GhosthandError
 from .device import LOCKED_MESSAGE, Device
 from .targets import list_apps, list_targets, resolve_target
@@ -323,6 +323,54 @@ def ios_reset_app(bundle_id: str, device: str | None = None) -> str:
     target = _call(lambda: resolve_target(device))
     name = _call(lambda: apps.reset(target, bundle_id))
     return f"Reset {name}: its next launch is a first launch"
+
+
+@server.tool(structured_output=False)
+def ios_rotate(orientation: Literal["portrait", "landscape", "landscape-left", "landscape-right", "upside-down"],
+               device: str | None = None) -> str:
+    """Turn the device. Apps that only support portrait (the Home Screen on most iPhones) stay upright."""
+    name = _call(lambda: settings.orientation(orientation))
+    dev = _device(device)
+    _call(lambda: dev.client.set_orientation(name))
+    return _after_action(dev, f"Turned to {orientation}.{settings.rotation_note(name, _call(dev.client.screen))}")
+
+
+@server.tool(structured_output=False)
+def ios_set_location(latitude: float | None = None, longitude: float | None = None, clear: bool = False,
+                     device: str | None = None) -> str:
+    """Make apps see the device at a place (decimal degrees), e.g. to test a map or a store finder.
+    clear=True returns to the device's own position. Apps still need their location permission."""
+    dev = _device(device)
+    if clear:
+        _call(dev.client.clear_location)
+        return "No simulated location: apps see the device's own position again"
+    if latitude is None or longitude is None:
+        raise ToolError("give latitude and longitude, or clear=True")
+    lat, lon = _call(lambda: settings.coordinates(f"{latitude},{longitude}"))
+    _call(lambda: dev.client.set_location(lat, lon))
+    return f"Apps now see the device at {lat}, {lon}"
+
+
+@server.tool(structured_output=False)
+def ios_clipboard(text: str | None = None, device: str | None = None) -> str:
+    """Read the device's clipboard, or put text on it (to paste it later, or to test an app's paste)."""
+    dev = _device(device)
+    if text is None:
+        content = _call(dev.client.clipboard)
+        return content if content is not None else "(the clipboard holds no text)"
+    _call(lambda: dev.client.set_clipboard(text))
+    return "Copied to the device's clipboard"
+
+
+@server.tool(structured_output=False)
+def ios_record_screen(action: Literal["start", "stop"], path: str | None = None, device: str | None = None) -> str:
+    """Record a simulator's screen to a video file: start, do things, stop. Not available on iPhones."""
+    target = _call(lambda: resolve_target(device))
+    if action == "start":
+        started = _call(lambda: recording.start(target, path))
+        return f"Recording {target.name} to {started.path}"
+    saved, seconds = _call(lambda: recording.stop(target))
+    return f"Saved {seconds:.0f} s of video to {saved}"
 
 
 @server.tool(annotations=READ_ONLY, structured_output=False)
