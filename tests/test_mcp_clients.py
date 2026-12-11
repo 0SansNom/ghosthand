@@ -78,4 +78,14 @@ def test_antigravity_state_is_read_from_its_file(home):
     assert mcp_clients.status(agy, COMMAND) == "set up"
     path.write_text(json.dumps({"mcpServers": {"ghosthand": {**entry, "disabled": True}}}))
     assert mcp_clients.status(agy, COMMAND) == "disabled"
-    assert mcp_clients.manual(agy, COMMAND) == "agy mcp add ghosthand -- /usr/bin/ghosthand mcp serve"
+
+
+def test_antigravity_app_alone_gets_the_file_agy_would_write(home, monkeypatch):
+    monkeypatch.setattr(mcp_clients, "_agy", lambda: None)  # the app is installed, the CLI is not
+    agy = mcp_clients.client("antigravity")
+    assert mcp_clients.add(agy, COMMAND) == "added"
+    entry = json.loads(agy.path().read_text())["mcpServers"]["ghosthand"]
+    assert entry == {"command": COMMAND[0], "args": COMMAND[1:], "disabled": False}
+    assert mcp_clients.status(agy, COMMAND) == "set up"
+    assert '"mcpServers"' in mcp_clients.manual(agy, COMMAND)
+    assert mcp_clients.remove(agy) and json.loads(agy.path().read_text()) == {"mcpServers": {}}

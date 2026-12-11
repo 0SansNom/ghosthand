@@ -6,8 +6,8 @@ Each client keeps its servers in its own file and format. Editing them follows t
   the command says what to add by hand instead;
 - the previous file is kept next to it as `<name>.bak` before any change.
 
-Claude Code and the Antigravity CLI are set up through their own commands (`claude mcp add`, `agy mcp add`),
-which know their files; their state is read from those files.
+Claude Code and Antigravity are set up through their own commands when they have one (`claude mcp add`,
+`agy mcp add`), which know their files; their state is read from those files.
 """
 
 import json
@@ -35,7 +35,7 @@ class Client:
     name: str
     path: Callable[[], Path | None]  # its config file; None for Claude Code (set up through its CLI)
     detect: Callable[[], bool]
-    style: str  # "mcpServers" | "vscode" | "codex" | "claude-cli" | "agy-cli"
+    style: str  # "mcpServers" | "vscode" | "codex" | "claude-cli" | "antigravity"
     restart: str
 
 
@@ -65,8 +65,10 @@ CLIENTS = [
            lambda: _support("Code", "User").is_dir(), "vscode", "Run “MCP: List Servers” and start ghosthand."),
     Client("windsurf", "Windsurf", lambda: _home() / ".codeium" / "windsurf" / "mcp_config.json",
            lambda: (_home() / ".codeium" / "windsurf").is_dir(), "mcpServers", "Refresh the MCP servers in Windsurf."),
-    Client("antigravity", "Antigravity CLI", lambda: _home() / ".gemini" / "config" / "mcp_config.json",
-           lambda: _agy() is not None, "agy-cli", "Start a new agy session."),
+    # The Antigravity app and its CLI (agy) share this global file, as the app's own documentation says.
+    Client("antigravity", "Antigravity", lambda: _home() / ".gemini" / "config" / "mcp_config.json",
+           lambda: _agy() is not None or Path("/Applications/Antigravity.app").is_dir(), "antigravity",
+           "Antigravity loads it for new conversations, in the app and in agy."),
     Client("codex", "Codex", lambda: _home() / ".codex" / "config.toml",
            lambda: (_home() / ".codex").is_dir() or shutil.which("codex") is not None, "codex",
            "Start a new Codex session."),
@@ -157,7 +159,7 @@ def _current(c: Client) -> dict | None:
     path = c.path()
     if c.style == "codex":
         return _read_toml(path)[1].get("mcp_servers", {}).get(NAME)
-    if c.style == "agy-cli":
+    if c.style == "antigravity":
         return _read_json(path).get("mcpServers", {}).get(NAME)
     return _read_json(path).get(_servers_key(c.style), {}).get(NAME)
 
@@ -169,9 +171,14 @@ def add(c: Client, command: list[str], scope: str = "user") -> str:
         raise ClientError(f"{state[len('unreadable: '):]}. Add this by hand:\n{manual(c, command)}")
     if state == "set up":
         return "already set up"
-    if c.style == "agy-cli":
-        _run_agy(["mcp", "add", NAME, "--", *command])  # adds or updates; also turns a disabled entry back on
+    if c.style == "antigravity" and _agy():
+        _run_agy(["mcp", "add", NAME, "--", *command])  # adds or updates
         _run_agy(["mcp", "enable", NAME])
+    elif c.style == "antigravity":  # the app alone: the same file, written the way agy writes it
+        path = c.path()
+        data = _read_json(path)
+        data.setdefault("mcpServers", {})[NAME] = {**_entry("mcpServers", command), "disabled": False}
+        _write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     elif c.style == "claude-cli":
         if state == "outdated":
             subprocess.run(["claude", "mcp", "remove", NAME, "--scope", scope], capture_output=True)
@@ -199,11 +206,12 @@ def remove(c: Client, scope: str = "user") -> bool:
     """Take the entry out. Returns False when there was none."""
     if c.style == "claude-cli":
         return subprocess.run(["claude", "mcp", "remove", NAME, "--scope", scope], capture_output=True).returncode == 0
-    if c.style == "agy-cli":
+    if c.style == "antigravity":
         if _current(c) is None:
             return False
-        _run_agy(["mcp", "remove", NAME])
-        return True
+        if _agy():
+            _run_agy(["mcp", "remove", NAME])
+            return True
     path = c.path()
     if c.style == "codex":
         text, data = _read_toml(path)
@@ -235,7 +243,7 @@ def manual(c: Client, command: list[str]) -> str:
     """What to add by hand to this client's file."""
     if c.style == "claude-cli":
         return "claude mcp add --scope user ghosthand -- " + " ".join(command)
-    if c.style == "agy-cli":
+    if c.style == "antigravity" and _agy():
         return "agy mcp add ghosthand -- " + " ".join(command)
     if c.style == "codex":
         return f"In {c.path()}:\n{_codex_block(command)}"
