@@ -12,7 +12,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import runner
+from . import credentials, readiness, runner, simctl
 from .device import Device
 from .errors import GhosthandError
 from .observe import prepare
@@ -145,6 +145,20 @@ class Console:
             raise ApiError(409, str(error)) from error
         return task_dict(entry)
 
+    def setup(self, udid: str | None) -> dict:
+        """The steps left before a first task, for the console's setup panel."""
+        target, why = readiness.choose_target(udid)
+        checks = readiness.check(target, why)
+        return {"ready": readiness.ready(checks), "device": readiness.device_dict(target),
+                "checks": [c.to_dict() for c in checks]}
+
+    def boot(self, udid: str) -> dict:
+        target = resolve_target(udid)
+        if target.kind != "simulator":
+            raise ApiError(400, f"{target.name} is an iPhone: connect it with a cable instead")
+        simctl.boot(target.udid)
+        return {"ok": True}
+
     def task(self, run_id: str) -> Task:
         entry = self.tasks.get(run_id)
         if entry is None:
@@ -244,6 +258,31 @@ def create_app(console: Console | None = None) -> Starlette:
         raise ApiError(400, "action must be start or stop")
 
     @endpoint
+    async def setup(request: Request) -> Response:
+        return JSONResponse(await call(console.setup, request.query_params.get("device") or None))
+
+    @endpoint
+    async def setup_boot(request: Request) -> Response:
+        udid = (await body(request)).get("device")
+        if not udid:
+            raise ApiError(400, "missing 'device'")
+        return JSONResponse(await call(console.boot, str(udid)))
+
+    @endpoint
+    async def key(request: Request) -> Response:
+        # The key goes in, never out: no route reads it back.
+        if request.method == "DELETE":
+            return JSONResponse({"ok": await call(credentials.forget_key)})
+        value = (await body(request)).get("key")
+        if not isinstance(value, str) or not value.strip():
+            raise ApiError(400, "missing 'key'")
+        try:
+            await call(credentials.store_key, value)
+        except ApiError as error:
+            raise ApiError(400, error.message) from error
+        return JSONResponse({"ok": True, "source": credentials.key_source()})
+
+    @endpoint
     async def screen(request: Request) -> Response:
         jpeg = await call(console.screen_jpeg, request.path_params["udid"])
         return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -294,6 +333,9 @@ def create_app(console: Console | None = None) -> Starlette:
     routes = [
         Route("/", index),
         Route("/api/devices", devices),
+        Route("/api/setup", setup),
+        Route("/api/setup/boot", setup_boot, methods=["POST"]),
+        Route("/api/key", key, methods=["PUT", "DELETE"]),
         Route("/api/devices/{udid}/runner", runner_control, methods=["POST"]),
         Route("/api/devices/{udid}/screen.jpg", screen),
         Route("/api/devices/{udid}/elements", elements),
