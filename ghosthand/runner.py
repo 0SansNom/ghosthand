@@ -279,6 +279,9 @@ DEVICE_HINTS = {
     "Untrusted Developer": TRUST_HINT,
     "Developer Mode": "Turn on Developer Mode: Settings > Privacy & Security > Developer Mode.",
     "UI Automation": "Turn on UI automation: Settings > Developer > Enable UI Automation.",
+    # iOS asks for Face ID (or the passcode) before letting the runner automate the iPhone.
+    "com.apple.LocalAuthentication": "Unlock the iPhone and keep it in hand: when it asks for Face ID or your "
+                                     "code to allow automation, accept, then start again.",
 }
 
 
@@ -303,6 +306,11 @@ def _reusable(state: RunnerState | None) -> RunnerState | None:
     if state and state.token and _pid_alive(state.pid) and client_from(state, timeout=5.0).is_up():
         return state
     return None
+
+
+def is_running(udid: str) -> bool:
+    """A runner is up on this device and answers with the current token."""
+    return _reusable(load_state(udid)) is not None
 
 
 def start(target: Target, timeout: float | None = None,

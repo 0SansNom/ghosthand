@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -9,7 +10,7 @@ import typer
 from . import physical, runner, simctl
 from .device import Device
 from .errors import GhosthandError
-from .paths import PROJECT_ROOT, RUNNER_PROJECT
+from .paths import IN_CHECKOUT, PROJECT_ROOT, RUNNER_PROJECT
 from .targets import list_apps, list_targets, resolve_target
 from .tree import render
 
@@ -21,6 +22,8 @@ app.add_typer(mcp_app, name="mcp")
 bench_app = typer.Typer(help="Benchmark the agent on a simulator, scored by the device's real state.",
                         no_args_is_help=True)
 app.add_typer(bench_app, name="bench")
+key_app = typer.Typer(help="The Anthropic API key the agent uses, kept in the macOS Keychain.", no_args_is_help=True)
+app.add_typer(key_app, name="key")
 
 DeviceOption = Annotated[
     Optional[str],
@@ -344,6 +347,93 @@ def traces(limit: Annotated[int, typer.Option(help="Number of traces to list.")]
 
 
 @app.command()
+def start(
+    device: DeviceOption = None,
+    port: Annotated[int, typer.Option(help="Console port.")] = 8000,
+    open_browser: Annotated[bool, typer.Option("--open/--no-open", help="Open the console in the browser.")] = True,
+) -> None:
+    """Get everything ready, then open the console: the one command to begin."""
+    from . import credentials, readiness
+
+    target, why = readiness.choose_target(device)
+    if target is not None and target.kind == "simulator" and not target.booted:
+        typer.echo(f"Starting the {target.name} simulator ({why})…")
+        _guard(lambda: simctl.boot(target.udid))
+        target, why = readiness.choose_target(target.udid)
+    checks = readiness.check(target, why)
+    _show_checks(checks)
+    blocking = [c for c in checks if c.required and not c.ok and c.action != readiness.START_RUNNER]
+    if blocking:
+        typer.echo("\nDo the steps above, then run `ghosthand start` again.")
+        raise typer.Exit(1)
+    if not runner.is_running(target.udid):
+        typer.echo(f"\nStarting Ghosthand on {target.name}… (a few minutes the first time: it builds the runner)")
+        _guard(lambda: runner.start(target, on_wait=lambda hint: typer.secho(f"  {hint}", fg=typer.colors.YELLOW)))
+        typer.secho(f"✓ Ghosthand is running on {target.name}", fg=typer.colors.GREEN)
+    if credentials.key_source() is None and sys.stdin.isatty():
+        typer.echo("\nThe agent needs an Anthropic API key (console.anthropic.com > API keys). "
+                   "Paste it to keep it in the Keychain, or press Enter to skip.")
+        _ask_key(optional=True)
+    typer.echo("")
+    ui(port=port, host="127.0.0.1", open_browser=open_browser)
+
+
+def _show_checks(checks) -> None:
+    for check in checks:
+        if check.ok:
+            mark = typer.style("✓", fg=typer.colors.GREEN)
+        elif not check.required or check.action:
+            mark = typer.style("○", fg=typer.colors.YELLOW)
+        else:
+            mark = typer.style("✗", fg=typer.colors.RED)
+        typer.echo(f"{mark} {check.title}: {check.detail}")
+        if not check.ok and check.fix:
+            typer.echo(f"    → {check.fix}")
+
+
+def _ask_key(optional: bool) -> None:
+    from . import credentials
+
+    while True:
+        optional_default = {"default": ""} if optional else {}
+        key = typer.prompt("API key", hide_input=True, show_default=False, **optional_default).strip()
+        if not key:
+            typer.echo("Skipped: add it later with `ghosthand key set` or in the console.")
+            return
+        try:
+            credentials.store_key(key)
+        except GhosthandError as error:
+            typer.secho(str(error), fg=typer.colors.RED)
+            continue
+        typer.secho("✓ Key checked and kept in the Keychain.", fg=typer.colors.GREEN)
+        return
+
+
+@key_app.command("set")
+def key_set() -> None:
+    """Paste the key (hidden); it is checked with the API, then kept in the Keychain."""
+    _ask_key(optional=False)
+
+
+@key_app.command("status")
+def key_status() -> None:
+    """Say where the agent's key comes from."""
+    from . import credentials
+
+    source = credentials.key_source()
+    typer.echo({"keychain": "In the Keychain.", "environment": "From the environment (ANTHROPIC_API_KEY)."}.get(
+        source, "No key: add one with `ghosthand key set`."))
+
+
+@key_app.command("remove")
+def key_remove() -> None:
+    """Remove the key from the Keychain."""
+    from . import credentials
+
+    typer.echo("Removed from the Keychain." if credentials.forget_key() else "There was no key in the Keychain.")
+
+
+@app.command()
 def ui(
     port: Annotated[int, typer.Option(help="HTTP port.")] = 8000,
     host: Annotated[str, typer.Option(help="Listen address (keep 127.0.0.1: the console controls your phone).")]
@@ -391,8 +481,13 @@ def mcp_install(
 
 
 def _serve_command() -> list[str]:
-    uv = shutil.which("uv") or "uv"
-    return [uv, "--directory", str(PROJECT_ROOT), "run", "ghosthand", "mcp", "serve"]
+    """How an MCP client starts the server: from this checkout with uv, else the installed `ghosthand`."""
+    if IN_CHECKOUT:
+        uv = shutil.which("uv") or "uv"
+        return [uv, "--directory", str(PROJECT_ROOT), "run", "ghosthand", "mcp", "serve"]
+    # The script installed next to this Python (uv tool install puts both in the tool's environment).
+    installed = Path(sys.executable).parent / "ghosthand"
+    return [str(installed) if installed.exists() else shutil.which("ghosthand") or "ghosthand", "mcp", "serve"]
 
 
 # --- benchmark -------------------------------------------------------------------------------------------

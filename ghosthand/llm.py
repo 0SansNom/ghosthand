@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 import anthropic
 
+from . import credentials
 from .errors import GhosthandError
 
 DEFAULT_MODEL = os.environ.get("GHOSTHAND_MODEL", "claude-opus-5-5")
@@ -62,12 +63,14 @@ class Claude:
     def __init__(self, model: str = DEFAULT_MODEL, effort: str = DEFAULT_EFFORT):
         self.model = model
         self.effort = effort
-        # Resolves ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or an `ant auth login` profile.
+        # The environment (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, an `ant auth login` profile) first,
+        # else the key kept in the Keychain by `ghosthand key set` or the console.
+        key = credentials.keychain_key()
         try:
-            self.client = anthropic.Anthropic()
+            self.client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
         except anthropic.AnthropicError as error:
-            raise LLMError(f"No usable Anthropic credentials ({error}). Set ANTHROPIC_API_KEY "
-                           "or run `ant auth login`.") from error
+            raise LLMError(f"No Anthropic API key ({error}). Add one with `ghosthand key set` or in the console, "
+                           "or set ANTHROPIC_API_KEY.") from error
 
     def decide(self, system: list[str], text: str, image_jpeg: bytes | None, tools: list[dict]) -> Decision:
         response = self._create(system, text, image_jpeg, self.effort, tools=tools,
@@ -120,7 +123,8 @@ class Claude:
                 **kwargs,
             )
         except anthropic.AuthenticationError as error:
-            raise LLMError("Anthropic credentials rejected: set ANTHROPIC_API_KEY (or run `ant auth login`).") from error
+            raise LLMError("The Anthropic API rejected the key: replace it with `ghosthand key set` or in the "
+                           "console (or fix ANTHROPIC_API_KEY).") from error
         except anthropic.PermissionDeniedError as error:
             raise LLMError(f"Anthropic API permission denied: {error.message}") from error
         except anthropic.NotFoundError as error:

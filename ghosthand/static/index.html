@@ -74,6 +74,18 @@ pre.elements { margin: 0; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, mo
 .error-text { color: var(--bad); white-space: pre-wrap; }
 .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 14px; border-radius: 10px; max-width: calc(100% - 32px); }
 .toast[hidden] { display: none; }
+.setup { max-width: 1400px; margin: 20px auto 0; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.setup-wrap { padding: 0 20px; }
+.setup[hidden] { display: none; }
+.setup h2 { font-size: 15px; margin: 0; }
+.checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.checks li { display: grid; grid-template-columns: 22px 1fr; gap: 2px 8px; align-items: baseline; }
+.checks .mark { font-weight: 700; text-align: center; }
+.checks .mark.ok { color: var(--ok); } .checks .mark.todo { color: var(--warn); } .checks .mark.bad { color: var(--bad); }
+.checks .body { display: flex; flex-direction: column; gap: 6px; }
+.checks .fix { color: var(--ink); }
+.checks form { display: flex; gap: 8px; flex-wrap: wrap; }
+.checks input[type=password] { flex: 1; min-width: 220px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
 </style>
 </head>
 <body>
@@ -85,6 +97,14 @@ pre.elements { margin: 0; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, mo
   <span class="spacer"></span>
   <button id="runner-toggle"></button>
 </header>
+
+<div class="setup-wrap">
+  <section class="panel setup" id="setup" aria-label="Getting started" hidden>
+    <div class="row"><h2 id="setup-title">Getting started</h2><span class="spacer"></span><span id="setup-note" class="small muted"></span></div>
+    <ul class="checks" id="setup-checks"></ul>
+    <div id="setup-error" class="error-text small" hidden></div>
+  </section>
+</div>
 
 <main>
   <section class="panel phone" aria-label="Screen">
@@ -196,7 +216,7 @@ async function loadDevices() {
     const devices = await api("/api/devices");
     const previous = state.udid;
     select.innerHTML = devices.map((d) =>
-      `<option value="${esc(d.udid)}">${d.ready ? "●" : "○"} ${esc(d.name)} — ${d.kind === "device" ? "iPhone" : "simulateur"} ${esc(d.runtime)}</option>`).join("");
+      `<option value="${esc(d.udid)}">${d.ready ? "●" : "○"} ${esc(d.name)} — ${d.kind === "device" ? "iPhone" : "simulator"} ${esc(d.runtime)}</option>`).join("");
     const pick = devices.find((d) => d.udid === previous) || devices.find((d) => d.runner) || devices.find((d) => d.ready) || devices[0];
     if (pick) { select.value = pick.udid; selectDevice(pick.udid, devices); }
   } catch (e) { toast(e.message); }
@@ -208,7 +228,7 @@ function selectDevice(udid, devices) {
   $("runner-toggle").textContent = d && d.runner ? "Stop the runner" : "Start the runner";
   $("runner-toggle").dataset.action = d && d.runner ? "stop" : "start";
 }
-$("device").onchange = () => { state.udid = $("device").value; loadDevices(); };
+$("device").onchange = () => { state.udid = $("device").value; loadDevices(); loadSetup(); };
 $("refresh-devices").onclick = loadDevices;
 async function runner(action) {
   const button = $("runner-toggle"); button.disabled = true;
@@ -377,7 +397,57 @@ async function loadElements() {
 }
 $("elements-refresh").onclick = loadElements;
 
-loadDevices().then(() => { pollScreen(); loadTasks(); });
+// Getting started: what is left before a first task, ticked off as it gets done.
+const ACTIONS = { boot: "Start the simulator", start_runner: "Start Ghosthand on the device" };
+state.setupBusy = false;
+async function loadSetup() {
+  let setup;
+  try { setup = await api(`/api/setup${state.udid ? `?device=${encodeURIComponent(state.udid)}` : ""}`); }
+  catch (e) { return; }
+  const keyCheck = setup.checks.find((c) => c.id === "key");
+  const done = setup.ready && keyCheck && keyCheck.ok;
+  $("setup").hidden = done;
+  if (done || state.setupBusy) return;
+  $("setup-title").textContent = setup.ready ? "One more thing for the agent" : "Getting started";
+  $("setup-note").textContent = setup.device ? `${setup.device.name} · ${setup.device.kind === "device" ? "iPhone" : "simulator"}` : "";
+  const typing = document.activeElement && document.activeElement.id === "key-input";
+  if (typing) return;  // do not wipe a key being pasted
+  $("setup-checks").innerHTML = setup.checks.filter((c) => !(setup.ready && c.required)).map((c) => {
+    const mark = c.ok ? ["ok", "✓"] : (c.action || !c.required) ? ["todo", "○"] : ["bad", "✗"];
+    let todo = "";
+    if (!c.ok && c.action === "set_key") {
+      todo = `<form id="key-form"><input type="password" id="key-input" placeholder="sk-ant-…" autocomplete="off" aria-label="Anthropic API key">
+        <button class="primary">Save in the Keychain</button></form>
+        <div class="small muted">${esc(c.fix)} The key is checked, then kept in the macOS Keychain; it never leaves this Mac except to Anthropic.</div>`;
+    } else if (!c.ok && ACTIONS[c.action]) {
+      todo = `<div><button class="primary" data-setup-action="${esc(c.action)}">${ACTIONS[c.action]}</button></div>`;
+    } else if (!c.ok && c.fix) {
+      todo = `<div class="fix">${esc(c.fix)}</div><div class="small muted">This is ticked off by itself once done.</div>`;
+    }
+    return `<li><span class="mark ${mark[0]}">${mark[1]}</span><div class="body"><div><strong>${esc(c.title)}</strong> <span class="small muted">${esc(c.detail)}</span></div>${todo}</div></li>`;
+  }).join("");
+  $("setup-checks").querySelectorAll("[data-setup-action]").forEach((b) => (b.onclick = () => setupAction(b, b.dataset.setupAction, setup.device)));
+  const form = $("key-form");
+  if (form) form.onsubmit = async (e) => {
+    e.preventDefault();
+    const button = form.querySelector("button"); button.disabled = true; button.textContent = "Checking…";
+    try { await api("/api/key", { method: "PUT", body: { key: $("key-input").value } }); $("key-input").value = ""; toast("Key saved in the Keychain."); }
+    catch (err) { toast(err.message); }
+    $("key-input").blur(); button.disabled = false; loadSetup();
+  };
+}
+async function setupAction(button, action, device) {
+  state.setupBusy = true; button.disabled = true; $("setup-error").hidden = true;
+  button.textContent = action === "boot" ? "Starting the simulator…" : "Starting… (a few minutes the first time; keep the iPhone unlocked)";
+  try {
+    if (action === "boot") await api("/api/setup/boot", { method: "POST", body: { device: device.udid } });
+    else await api(`/api/devices/${encodeURIComponent(device.udid)}/runner`, { method: "POST", body: { action: "start" } });
+  } catch (e) { $("setup-error").textContent = e.message; $("setup-error").hidden = false; }
+  state.setupBusy = false; await loadDevices(); loadSetup();
+}
+(function pollSetup() { if (!document.hidden && !$("setup").hidden) loadSetup(); setTimeout(pollSetup, 4000); })();
+
+loadDevices().then(() => { pollScreen(); loadTasks(); loadSetup(); });
 pollTask();
 </script>
 </body>

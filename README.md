@@ -11,7 +11,30 @@ Natural-language automation for iOS: an agent (Claude) drives an iOS Simulator o
 - macOS with Xcode (tested with Xcode 27.1) and an iOS Simulator runtime (`xcodebuild -downloadPlatform iOS`)
 - [uv](https://docs.astral.sh/uv/) (`brew install uv`)
 
-## Getting started
+## Quick start
+
+```bash
+uv tool install git+https://github.com/0SansNom/ghosthand   # once: `ghosthand` from any folder
+ghosthand start
+```
+
+From a clone, `uv tool install .` does the same, and `uv run ghosthand start` works without installing. The installed
+command carries the runner's sources and builds it on first use; `uv tool upgrade ghosthand` updates it, and the
+runner is rebuilt once after an update. `ghosthand mcp install` registers the installed command with Claude Code.
+
+One command checks Xcode, picks the device (your iPhone, or a booted simulator, else it boots one), starts
+Ghosthand on it, asks for an Anthropic API key if there is none, and opens the console. Whatever it cannot do
+itself, it says in plain words: turn on Developer Mode, sign in to your Apple account in Xcode, unlock the iPhone and
+accept Face ID when it asks to allow automation.
+
+The console shows the same steps in a **Getting started** panel, ticked off as they get done, with buttons for what
+Ghosthand does itself (boot the simulator, start the runner) and a field for the API key.
+
+**The API key** is kept in the **macOS Keychain**, checked with the API before it is saved, and never written to a
+file: `ghosthand key set` (hidden prompt), `ghosthand key status`, `ghosthand key remove`, or the console. A key in
+`ANTHROPIC_API_KEY` still takes precedence, for scripts and CI.
+
+## Getting started, step by step
 
 ```bash
 uv sync
@@ -91,7 +114,7 @@ An `index` always refers to the **latest** observation returned to the model.
 ## Autonomous agent
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...        # or `ant auth login`
+uv run ghosthand key set                 # once: kept in the Keychain (or ANTHROPIC_API_KEY, or `ant auth login`)
 uv run ghosthand run "Turn on dark mode in Settings"
 uv run ghosthand traces                  # recent runs
 ```
@@ -164,7 +187,7 @@ On the command line: `ghosthand adjust -i 7 0.5`.
 `steps.jsonl` (one line per step, with checks) and `step-NNN.jpg` (the screen the model saw).
 
 From an MCP client: `ios_run_task` starts the agent in the background, `ios_task_status` follows it and
-`ios_task_cancel` stops it. The API key must then be in the MCP server's environment
+`ios_task_cancel` stops it. The server uses the key in the Keychain (`ghosthand key set`), or one in its environment
 (`claude mcp add … -e ANTHROPIC_API_KEY=…`).
 
 ## Diagnostics
@@ -195,7 +218,7 @@ while it ran (`crashes` in `run.json`), and the benchmark counts runs with crash
 
 ```bash
 uv run ghosthand bench list                      # the tasks
-uv run ghosthand bench run --repeat 3            # every task, 3 attempts each (needs ANTHROPIC_API_KEY)
+uv run ghosthand bench run --repeat 3            # every task, 3 attempts each (needs an API key)
 uv run ghosthand bench run dark-mode new-contact --mode reliable
 ```
 
