@@ -166,6 +166,12 @@ final class Router {
                     throw RunnerError.badRequest("a picker wheel takes a 'value' string, one of its rows")
                 }
                 wheel.adjust(toPickerWheelValue: value)
+                // XCUITest names a wheel's rows only when the value is none of them. They go back to the
+                // host, which finds the row that was meant ("7" for "7 minutes", whatever the language).
+                if let rows = Self.wheelRows(in: pendingIssues) {
+                    pendingIssues.removeAll()
+                    return .json(["ok": false, "rows": rows, "value": wheel.value as? String ?? ""])
+                }
                 return .json(["ok": true, "value": wheel.value as? String ?? ""])
             }
             if let slider = at(app.sliders) {
@@ -520,6 +526,18 @@ final class Router {
                           "width": box.width * screen.width, "height": box.height * screen.height],
             ]
         }
+    }
+
+    /// The rows listed by XCUITest's failure for a value that is not on a picker wheel: "Requested adjust
+    /// to value 'x' which is not one of the possible values A, B, C for the picker wheel …".
+    private static func wheelRows(in issues: [String]) -> [String]? {
+        let start = "which is not one of the possible values ", end = " for the picker wheel"
+        for issue in issues {
+            guard let from = issue.range(of: start), let to = issue.range(of: end, options: .backwards),
+                  from.upperBound <= to.lowerBound else { continue }
+            return issue[from.upperBound..<to.lowerBound].components(separatedBy: ", ")
+        }
+        return nil
     }
 
     private func number(_ body: [String: Any], _ key: String) throws -> Double {

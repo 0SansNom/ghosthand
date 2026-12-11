@@ -120,3 +120,43 @@ def test_a_sequence_refuses_an_element_that_is_gone_or_too_many_steps():
         sequence_steps([{"index": 0}], [el(0, "Play", 100)], lambda: [el(0, "Other", 100)])
     with pytest.raises(ValueError, match="at most 6 steps, not 7"):
         sequence_steps([{"label": "x"}] * 7, [])
+
+
+MINUTES = [f"{n} minute" if n < 2 else f"{n} minutes" for n in range(60)]
+
+
+def test_a_wheel_row_is_found_in_any_language():
+    from ghosthand.targeting import pick_row
+    assert pick_row("7", MINUTES) == "7 minutes"
+    assert pick_row("07", MINUTES) == "7 minutes"
+    assert pick_row("1", MINUTES) == "1 minute"
+    assert pick_row("7 MINUTES", MINUTES) == "7 minutes"  # the row itself, case aside
+    assert pick_row("10", ["9 h", "10 h", "11 h"]) == "10 h"
+    assert pick_row("dec", ["novembre", "décembre"]) == "décembre"
+    assert pick_row("pm", ["AM", "PM"]) == "PM"
+    assert pick_row("٧", MINUTES) == "7 minutes"  # digits of another script
+
+
+def test_a_wheel_row_that_fits_nothing_or_several_is_refused_with_the_rows():
+    from ghosthand.targeting import pick_row
+    with pytest.raises(ValueError, match=r'no row "61"; its rows: 0 minute, 1 minute, .*59 minutes \(60 rows\)'):
+        pick_row("61", MINUTES)
+    with pytest.raises(ValueError, match='"ju" fits several rows: juin, juillet'):
+        pick_row("ju", ["mai", "juin", "juillet"])
+
+
+def test_the_client_retries_a_wheel_with_the_row_meant():
+    from ghosthand.runner import RunnerClient, RunnerError
+    client = RunnerClient("http://runner")
+    sent = []
+
+    def post(path, **body):
+        sent.append(body["value"])
+        if body["value"] in MINUTES:
+            return {"ok": True, "value": body["value"]}
+        return {"ok": False, "rows": MINUTES, "value": "32 minutes"}
+    client._post = post
+    assert client.adjust(10, 20, "7") == "7 minutes"
+    assert sent == ["7", "7 minutes"]
+    with pytest.raises(RunnerError, match='no row "75"'):
+        client.adjust(10, 20, "75")

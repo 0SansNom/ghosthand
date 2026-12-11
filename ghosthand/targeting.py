@@ -1,4 +1,6 @@
 import math
+import re
+import unicodedata
 from typing import Callable
 
 from .tree import KEYBOARD, Element
@@ -79,6 +81,42 @@ def adjust_value(element: Element, value: str) -> str | float:
             raise ValueError(f"a slider takes a position from 0 (left) to 1 (right), not {value!r}")
         return position
     raise ValueError(f"{element.describe()} is not a picker wheel or a slider; tap it instead")
+
+
+def pick_row(value: str, rows: list[str]) -> str:
+    """The row of a picker wheel that `value` means, in whatever language the wheel speaks: the row
+    itself ignoring case and accents, else the row whose number it is ("7" for "7 minutes", "07" or
+    "7 h"), else the one row that begins with it ("dec" for "décembre"). Raises ValueError when no
+    row or several rows fit, naming them."""
+    wanted = _fold(value)
+    number = int(wanted) if wanted.isdecimal() else None
+    tests = [lambda row: _fold(row) == wanted,
+             lambda row: number is not None and _first_number(row) == number,
+             lambda row: bool(wanted) and _fold(row).startswith(wanted)]
+    for test in tests:
+        found = [row for row in rows if test(row)]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise ValueError(f'"{value}" fits several rows: {_some(found)}; give the row as the wheel shows it')
+    raise ValueError(f'the wheel has no row "{value}"; its rows: {_some(rows)}')
+
+
+def _fold(text: str) -> str:
+    """Case, accents and spacing aside: "Décembre " and "decembre" are the same."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
+
+
+def _first_number(text: str) -> int | None:
+    match = re.search(r"\d+", text)
+    return int(match.group()) if match else None
+
+
+def _some(rows: list[str], shown: int = 8) -> str:
+    if len(rows) <= shown:
+        return ", ".join(rows)
+    return f"{', '.join(rows[:shown - 2])}, …, {', '.join(rows[-2:])} ({len(rows)} rows)"
 
 
 def same_identity(a: Element, b: Element) -> bool:

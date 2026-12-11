@@ -155,8 +155,10 @@ XCUITest that its animations are over, so each action there waits about a minute
 ### Wheels and sliders
 
 A swipe sets a picker wheel or a slider only by luck. `adjust` sets them exactly with XCUITest: a wheel to one of
-its rows (`"10"` on an hour wheel; a wrong value is answered with the list of rows), a slider to a position from
-0 to 1. On the command line: `ghosthand adjust -i 7 0.5`.
+its rows, a slider to a position from 0 to 1. Rows are written in the device's language ("7 minutes", "7 min",
+"07"), so a wheel also takes what is enough to find one, in any language: the row ignoring case and accents, its
+number (`7`), or the start of it (`dec` for "décembre"). When that fits no row or several, the error names them.
+On the command line: `ghosthand adjust -i 7 0.5`.
 
 **Traces**: `~/.ghosthand/traces/<id>/` holds `run.json` (task, mode, plan, status, summary, duration, tokens),
 `steps.jsonl` (one line per step, with checks) and `step-NNN.jpg` (the screen the model saw).
