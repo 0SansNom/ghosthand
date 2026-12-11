@@ -82,6 +82,16 @@ def test_simulator_crashes_since_a_time_and_from_this_simulator(monkeypatch, tmp
     assert diagnostics._simulator_crashes("UDID", datetime.now(timezone.utc) + timedelta(minutes=1)) == []
 
 
+def test_a_report_being_written_or_unreadable_is_skipped_not_fatal(monkeypatch, tmp_path):
+    monkeypatch.setattr(diagnostics, "MAC_REPORTS", tmp_path)
+    (tmp_path / "Notes.ips").write_text(ips(**CRASH_BODY))
+    (tmp_path / "Half.ips").write_text('{"bug_type":"309","app_na')  # iOS is still writing it
+    (tmp_path / "List.ips").write_text('["not", "a", "header"]\n{}')
+    (tmp_path / "Body.ips").write_text(ips().replace("{}", "[]"))
+    found = diagnostics._simulator_crashes("UDID", datetime.now(timezone.utc) - timedelta(minutes=1))
+    assert [crash.process for crash in found] == ["Notes"]
+
+
 def test_the_runners_failed_launches_are_left_out_but_not_its_crashes(monkeypatch, tmp_path):
     monkeypatch.setattr(diagnostics, "MAC_REPORTS", tmp_path)
     runner = ips(**CRASH_BODY).replace("com.example.notes", "dev.ghosthand.runner.uitests")

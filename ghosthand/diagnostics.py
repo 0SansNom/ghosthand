@@ -83,10 +83,12 @@ def parse_crash(text: str, report: str) -> Crash | None:
     header_line, _, body_text = text.partition("\n")
     try:
         header = json.loads(header_line)
-        if header.get("bug_type") != CRASH:
+        if not isinstance(header, dict) or header.get("bug_type") != CRASH:
             return None
         body = json.loads(body_text)
     except json.JSONDecodeError:
+        return None  # not a crash report, or one still being written
+    if not isinstance(body, dict):
         return None
     exception = body.get("exception", {})
     reason = exception.get("type", "unknown exception")
@@ -145,10 +147,16 @@ def _simulator_crashes(udid: str, since: datetime) -> list[Crash]:
     # All simulators write to the same folder; a report names its simulator in its coalition.
     found = []
     for path in MAC_REPORTS.glob("*.ips"):
-        if datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < since:
+        # iOS writes a report over a moment and macOS deletes old ones: what cannot be read now is
+        # skipped, and a report being written is read on the next look.
+        try:
+            if datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < since:
+                continue
+            text = path.read_text(errors="replace")
+            header = json.loads(text.partition("\n")[0] or "{}")
+        except (OSError, ValueError):
             continue
-        text = path.read_text(errors="replace")
-        if json.loads(text.partition("\n")[0] or "{}").get("platform") != SIMULATOR_PLATFORM:
+        if not isinstance(header, dict) or header.get("platform") != SIMULATOR_PLATFORM:
             continue
         crash = parse_crash(text, str(path))
         if crash and crash.coalition.endswith(udid):
@@ -166,7 +174,10 @@ def _device_crashes(udid: str, since: datetime) -> list[Crash]:
         # Retired/ holds reports already sent to Apple; app crashes sit at the top.
         if "/" in name or not name.endswith(".ips") or not modified:
             continue
-        if datetime.fromisoformat(modified.replace("Z", "+00:00")) < since:
+        try:
+            if datetime.fromisoformat(modified.replace("Z", "+00:00")) < since:
+                continue
+        except ValueError:
             continue
         local = folder / name
         if not local.exists():

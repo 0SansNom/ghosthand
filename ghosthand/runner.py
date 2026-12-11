@@ -84,7 +84,9 @@ class RunnerClient:
 
     def sequence(self, steps: list[dict], timeout: float = 3.0) -> None:
         """Tap several things in one request; see `targeting.sequence_steps`."""
-        self._post("/sequence", steps=steps, timeout=float(timeout))
+        # Each step may wait `timeout` for its element, then for the app to settle after the tap.
+        self._request("POST", "/sequence", json={"steps": steps, "timeout": float(timeout)},
+                      timeout=30 + len(steps) * (timeout + 5))
 
     def adjust(self, x: float, y: float, value: str | float) -> str:
         """Set the picker wheel (to one of its rows) or slider (0 to 1) at a point; returns its new value."""

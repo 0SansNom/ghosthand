@@ -63,30 +63,37 @@ final class Router {
             return .json(["ok": true, "currentApp": activeAppID(system), "locked": system.locked])
 
         case ("GET", "/screen"):
-            let screen = UIScreen.main
+            let size = layout().size
             return .json([
-                "width": screen.bounds.width,
-                "height": screen.bounds.height,
-                "scale": screen.scale,
+                "width": size.width,
+                "height": size.height,
+                "scale": UIScreen.main.scale,
                 "orientation": orientationName(XCUIDevice.shared.orientation),
             ])
 
         case ("GET", "/screenshot"):
+            let layout = layout()
             let shot = XCUIScreen.main.screenshot()
             guard request.query["format"] == "jpeg" else {
-                return HTTPResponse(status: 200, contentType: "image/png", body: shot.pngRepresentation)
+                let png = layout.orientation == .up
+                    ? shot.pngRepresentation
+                    : render(shot.image, layout, scale: UIScreen.main.scale).pngData() ?? Data()
+                return HTTPResponse(status: 200, contentType: "image/png", body: png)
             }
             // One pixel per point, compressed: about 20x less to send than the full PNG,
             // which matters over Wi-Fi.
-            return HTTPResponse(status: 200, contentType: "image/jpeg", body: pointSizedJPEG(shot.image))
+            let jpeg = render(shot.image, layout, scale: 1).jpegData(compressionQuality: 0.8) ?? Data()
+            return HTTPResponse(status: 200, contentType: "image/jpeg", body: jpeg)
 
         case ("GET", "/text"):
             // Text read off the screen, for what the accessibility tree misses (web content,
             // custom-drawn views). Frames are in points, like the tree.
             let accurate = request.query["level"] != "fast"
-            let texts = try recognizeText(in: XCUIScreen.main.screenshot().image, accurate: accurate)
-            // The status bar (clock, signal) is SpringBoard's and its icons read as noise.
-            let bar = statusBarFrame()
+            let layout = layout()
+            let texts = try recognizeText(in: XCUIScreen.main.screenshot().image, layout: layout, accurate: accurate)
+            // The status bar (clock, signal) is SpringBoard's and its icons read as noise. An app in
+            // landscape hides it on an iPhone, and SpringBoard's frames stay in portrait.
+            let bar = layout.orientation == .up ? statusBarFrame() : .null
             return .json(["texts": texts.filter { text in
                 guard let frame = text["frame"] as? [String: CGFloat] else { return false }
                 return !bar.contains(CGPoint(x: frame["x"]! + frame["width"]! / 2, y: frame["y"]! + frame["height"]! / 2))
@@ -337,20 +344,56 @@ final class Router {
 
     /// True if the app has a window smaller than the screen, such as a Picture in Picture video.
     private func hasFloatingWindow(_ bundleID: String) -> Bool {
-        let screen = UIScreen.main.bounds.size
         // A block predicate: XCTest rejects key paths into `frame`, and reading each window's
         // frame would cost one query per window.
         let smaller = NSPredicate { element, _ in
             guard let frame = (element as? XCUIElementAttributes)?.frame else { return false }
-            return frame.width < screen.width || frame.height < screen.height
+            return !Self.fillsScreen(frame)
         }
         return XCUIApplication(bundleIdentifier: bundleID).windows.matching(smaller).firstMatch.exists
     }
 
     private func isSmallerThanScreen(_ node: [String: Any]) -> Bool {
         guard node["type"] as? String == "Window", let frame = node["frame"] as? [String: CGFloat] else { return false }
-        let screen = UIScreen.main.bounds
-        return (frame["width"] ?? 0) < screen.width || (frame["height"] ?? 0) < screen.height
+        return !Self.fillsScreen(CGRect(x: 0, y: 0, width: frame["width"] ?? 0, height: frame["height"] ?? 0))
+    }
+
+    /// True if the frame covers the whole screen, in portrait or in landscape: `UIScreen` stays in
+    /// portrait in the runner, while an app in landscape lays out its windows sideways.
+    private static func fillsScreen(_ frame: CGRect) -> Bool {
+        let screen = UIScreen.main.bounds.size
+        return (frame.width >= screen.width && frame.height >= screen.height)
+            || (frame.width >= screen.height && frame.height >= screen.width)
+    }
+
+    /// How the app in front lays out the screen. Screenshots always come in the device's native
+    /// portrait, while an app in landscape reports its frames in landscape points.
+    private struct Layout {
+        var size: CGSize
+        /// How a screenshot must turn to match the app's frames.
+        var orientation: UIImage.Orientation = .up
+        var rect: CGRect { CGRect(origin: .zero, size: size) }
+    }
+
+    private func layout() -> Layout {
+        let portrait = UIScreen.main.bounds.size
+        // SpringBoard stays in portrait on an iPhone; only an app turns with the device.
+        let app = XCUIApplication(bundleIdentifier: currentBundleID ?? Self.springboardID)
+        guard app.state == .runningForeground else { return Layout(size: portrait) }
+        let frame = app.frame
+        guard frame.width > frame.height else { return Layout(size: portrait) }
+        let turn: UIImage.Orientation = XCUIDevice.shared.orientation == .landscapeRight ? .right : .left
+        return Layout(size: CGSize(width: portrait.height, height: portrait.width), orientation: turn)
+    }
+
+    /// The screenshot as the user sees it, in points at `scale` pixels per point.
+    private func render(_ image: UIImage, _ layout: Layout, scale: CGFloat) -> UIImage {
+        let turned = image.cgImage.map { UIImage(cgImage: $0, scale: image.scale, orientation: layout.orientation) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        return UIGraphicsImageRenderer(size: layout.size, format: format).image { _ in
+            (turned ?? image).draw(in: layout.rect)
+        }
     }
 
     private func isForeground(_ bundleID: String) -> Bool {
@@ -393,6 +436,7 @@ final class Router {
         let name = label.isEmpty ? "identifier \"\(identifier)\"" : "\"\(label)\""
         // System UI (Picture in Picture controls, alerts) belongs to SpringBoard.
         let appIDs = [appID, Self.springboardID]
+        let screen = layout().rect
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             for owner in appIDs {
@@ -401,7 +445,7 @@ final class Router {
                 if matches.isEmpty { matches = all.matching(wanted).allElementsBoundByIndex }
                 // A sheet comes after the view it covers in the tree, so the last match on screen
                 // is the one in front: the date in a picker, not the same date in the page below.
-                guard let element = matches.last(where: { UIScreen.main.bounds.contains(center(of: $0.frame)) })
+                guard let element = matches.last(where: { screen.contains(center(of: $0.frame)) })
                 else { continue }
                 let center = center(of: settledFrame(of: element))
                 if owner != Self.springboardID, let video = videos.first(where: { $0.frame.contains(center) }) {
@@ -452,13 +496,19 @@ final class Router {
         return statusBar.frame
     }
 
-    private func recognizeText(in image: UIImage, accurate: Bool) throws -> [[String: Any]] {
+    private func recognizeText(in image: UIImage, layout: Layout, accurate: Bool) throws -> [[String: Any]] {
         guard let cgImage = image.cgImage else { return [] }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = accurate ? .accurate : .fast
         request.automaticallyDetectsLanguage = true
-        try VNImageRequestHandler(cgImage: cgImage).perform([request])
-        let screen = UIScreen.main.bounds.size
+        // Vision turns the image itself, and then reports boxes in the turned image.
+        let orientation: CGImagePropertyOrientation = switch layout.orientation {
+        case .left: .left
+        case .right: .right
+        default: .up
+        }
+        try VNImageRequestHandler(cgImage: cgImage, orientation: orientation).perform([request])
+        let screen = layout.size
         return (request.results ?? []).compactMap { observation in
             guard let best = observation.topCandidates(1).first else { return nil }
             // Vision boxes are normalized, with the origin at the bottom left.
@@ -470,16 +520,6 @@ final class Router {
                           "width": box.width * screen.width, "height": box.height * screen.height],
             ]
         }
-    }
-
-    private func pointSizedJPEG(_ image: UIImage) -> Data {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let size = UIScreen.main.bounds.size
-        let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
-        }
-        return resized.jpegData(compressionQuality: 0.8) ?? Data()
     }
 
     private func number(_ body: [String: Any], _ key: String) throws -> Double {

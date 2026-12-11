@@ -100,3 +100,23 @@ def test_adjust_value_by_element_type():
             adjust_value(slider, bad)
     with pytest.raises(ValueError, match="not a picker wheel or a slider"):
         adjust_value(Element(2, "Button", 0, 0, 10, 10, label="OK"), "1")
+
+
+def test_a_sequence_finds_indexed_elements_again_on_the_current_screen():
+    seen = [el(0, "Play", 100), el(1, "Menu", 200)]
+    now = [el(0, "Banner", 100), el(1, "Play", 160), el(2, "Menu", 260)]  # a banner pushed both down
+    reads = []
+
+    def read_screen():
+        reads.append(1)
+        return now
+    steps = sequence_steps([{"index": 0}, {"label": "Full screen"}, {"index": 1}], seen, read_screen)
+    assert steps == [{"x": 200, "y": 180}, {"label": "Full screen"}, {"x": 200, "y": 280}]
+    assert reads == [1]  # the screen is read once for the whole sequence
+
+
+def test_a_sequence_refuses_an_element_that_is_gone_or_too_many_steps():
+    with pytest.raises(ValueError, match='step 1: \\[0\\] Button "Play" .* is no longer on screen'):
+        sequence_steps([{"index": 0}], [el(0, "Play", 100)], lambda: [el(0, "Other", 100)])
+    with pytest.raises(ValueError, match="at most 6 steps, not 7"):
+        sequence_steps([{"label": "x"}] * 7, [])

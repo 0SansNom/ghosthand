@@ -215,8 +215,8 @@ class SequenceStep(BaseModel):
 
 @server.tool(structured_output=False)
 def ios_tap_sequence(steps: list[SequenceStep], device: str | None = None) -> str:
-    """Tap several elements in a row in one call, for controls that disappear within seconds (video
-    player controls, menus): there is no round trip between taps.
+    """Tap several elements in a row in one call (at most 6), for controls that disappear within
+    seconds (video player controls, menus): there is no round trip between taps.
 
     Args:
         steps: Each step is {"index": n} for an element of the latest observation, or {"label": "..."}
@@ -226,7 +226,8 @@ def ios_tap_sequence(steps: list[SequenceStep], device: str | None = None) -> st
     dev = _device(device)
     elements = _last_elements.get(dev.target.udid) or _snapshot(dev)[1]
     try:
-        runner_steps = sequence_steps([step.model_dump() for step in steps], elements)
+        runner_steps = sequence_steps([step.model_dump() for step in steps], elements,
+                                      lambda: _call(dev.elements))
     except ValueError as error:
         raise ToolError(f"{error}; nothing was tapped.") from error
     _call(lambda: dev.client.sequence(runner_steps))

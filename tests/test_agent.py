@@ -355,3 +355,43 @@ def test_an_app_closing_without_a_report_and_home_pressed_on_purpose(tmp_path, m
     home_after_tap(client)
     agent.run("Go home")
     assert "— then" not in llm.prompts[1]
+
+
+def test_dismissing_spotlight_to_the_home_screen_is_not_a_crash(tmp_path, monkeypatch):
+    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    looked = []
+    monkeypatch.setattr("ghosthand.diagnostics.crashes",
+                        lambda target, since, bundle_id=None, apps_only=False: looked.append(bundle_id) or [])
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("tap_element", {"index": 0, "reason": "close the search"}),
+        Decision("finish", {"success": True, "summary": "closed"}),
+    ])
+    tree = client.tree
+
+    def spotlight_then_home(bundle_id=None):
+        page = tree(bundle_id)
+        page["bundleId"] = "com.apple.springboard" if client.taps else "com.apple.Spotlight"
+        return page
+    client.tree = spotlight_then_home
+    agent.run("Close the search")
+    assert "— then" not in llm.prompts[1]
+    assert looked == [None]  # only the end-of-run check, no wait for a crash report
+
+
+def test_a_tap_sequence_uses_where_elements_are_now(tmp_path, monkeypatch):
+    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("tap_sequence", {"steps": [{"index": 0, "label": ""}, {"index": -1, "label": "Wi-Fi"}],
+                                  "reason": "open it"}),
+        Decision("finish", {"success": True, "summary": "done"}),
+    ])
+    reads = []
+    tree = client.tree
+
+    def counted(bundle_id=None):
+        reads.append(1)
+        return tree(bundle_id)
+    client.tree = counted
+    agent.run("Open Wi-Fi")
+    assert client.sequences[0][1] == {"label": "Wi-Fi"}
+    assert len(reads) == 3  # observe, the sequence's fresh read, observe

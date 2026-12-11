@@ -1,8 +1,12 @@
 import math
+from typing import Callable
 
 from .tree import KEYBOARD, Element
 
 MOVE_TOLERANCE = 4.0
+# Each step can wait up to its timeout for its element, then for the app to settle: a long sequence
+# would outlast any sensible request.
+MAX_SEQUENCE_STEPS = 6
 
 
 def element_at(elements: list[Element], x: float, y: float) -> Element | None:
@@ -13,21 +17,35 @@ def element_at(elements: list[Element], x: float, y: float) -> Element | None:
     return min(hits, key=lambda e: e.width * e.height, default=None)
 
 
-def sequence_steps(steps: list[dict], elements: list[Element]) -> list[dict]:
-    """Runner steps for a tap sequence. Each step is `{"index": n}`, an element on the current
-    screen, or `{"label": text}`, an element that appears after the previous step; the runner
-    waits for it. Raises ValueError with a message for the model."""
+def sequence_steps(steps: list[dict], elements: list[Element],
+                   read_screen: Callable[[], list[Element]] | None = None) -> list[dict]:
+    """Runner steps for a tap sequence. Each step is `{"index": n}`, an element of `elements`, or
+    `{"label": text}`, an element that appears after the previous step; the runner waits for it.
+
+    `elements` is the screen the model saw. With `read_screen`, the screen is read again once and
+    each indexed element is found there, as a single tap does: it may have moved or gone since.
+    Raises ValueError with a message for the model."""
     if not steps:
         raise ValueError("the sequence is empty")
+    if len(steps) > MAX_SEQUENCE_STEPS:
+        raise ValueError(f"a sequence has at most {MAX_SEQUENCE_STEPS} steps, not {len(steps)}")
+    fresh: list[Element] | None = None
     runner_steps = []
     for number, step in enumerate(steps, 1):
         index, label = step.get("index"), (step.get("label") or "").strip()
         if index is not None and index >= 0:
             if not 0 <= index < len(elements):
                 raise ValueError(f"step {number}: no element [{index}] on this screen")
-            if error := covered_error(elements[index]):
+            element = elements[index]
+            if read_screen is not None:
+                if fresh is None:
+                    fresh = read_screen()
+                element = relocate(elements[index], fresh)
+                if element is None:
+                    raise ValueError(f"step {number}: {elements[index].describe()} is no longer on screen")
+            if error := covered_error(element):
                 raise ValueError(f"step {number}: {error}")
-            x, y = elements[index].center
+            x, y = element.center
             runner_steps.append({"x": x, "y": y})
         elif label:
             runner_steps.append({"label": label})

@@ -8,6 +8,7 @@ is recorded but never trusted: a run where the agent reports success and the dev
 
 import json
 import secrets
+from contextlib import closing
 import sqlite3
 import statistics
 import subprocess
@@ -59,7 +60,8 @@ class Sim:
         report "not reached" as if it had looked."""
         if not database.exists():
             raise BenchError(f"no database at {database}; has iOS moved it?")
-        with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as connection:
+        # `with` on a connection only ends a transaction: `closing` closes it.
+        with closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as connection:
             return connection.execute(sql, params).fetchall()
 
 
@@ -104,20 +106,28 @@ def _calendar_db(sim: Sim) -> Path:
 APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=timezone.utc)  # Calendar stores seconds since this date
 
 
-def _tomorrow_at_ten() -> datetime:
-    tomorrow = datetime.now().astimezone() + timedelta(days=1)
-    return tomorrow.replace(hour=10, minute=0, second=0, microsecond=0)
+def _apple_time(seconds: float) -> datetime:
+    return (APPLE_EPOCH + timedelta(seconds=seconds)).astimezone()
+
+
+def _day_after_at_ten(moment: datetime) -> datetime:
+    """10:00 local time on the day after `moment`, whatever the clocks do overnight."""
+    day = (moment.astimezone() + timedelta(days=1)).date()
+    return datetime(day.year, day.month, day.day, 10).astimezone()
 
 
 def _event_check(sim: Sim, token: str) -> str | None:
-    rows = sim.query(_calendar_db(sim), "SELECT start_date FROM CalendarItem WHERE summary = ?", f"Bench {token}")
+    # "Tomorrow" is the day after the event was created, so a run that crosses midnight still counts.
+    rows = sim.query(_calendar_db(sim), "SELECT start_date, creation_date FROM CalendarItem WHERE summary = ?",
+                     f"Bench {token}")
     if not rows:
         return f'no calendar event titled "Bench {token}"'
-    wanted = _tomorrow_at_ten()
-    starts = [(APPLE_EPOCH + timedelta(seconds=start)).astimezone(wanted.tzinfo) for (start,) in rows]
-    if any(abs((start - wanted).total_seconds()) < 60 for start in starts):
+    if any(abs((_apple_time(start) - _day_after_at_ten(_apple_time(created))).total_seconds()) < 60
+           for start, created in rows):
         return None
-    return f"the event starts at {', '.join(start.strftime('%d/%m %H:%M') for start in starts)}"
+    return ("the event starts at "
+            + ", ".join(f"{_apple_time(start):%d/%m %H:%M} (created {_apple_time(created):%d/%m})"
+                        for start, created in rows))
 
 
 def _safari_history(sim: Sim) -> Path:
@@ -233,7 +243,7 @@ def run_task(task: BenchTask, sim: Sim, run_agent: Callable[[str, int], RunResul
     task.prepare(sim, token)
     go_home()
     if (problem := task.check(sim, token)) is None:
-        raise RuntimeError(f"{task.id}: the goal is already reached before the agent starts; fix its prepare step")
+        raise BenchError(f"{task.id}: the goal is already reached before the agent starts; fix its prepare step")
     result = run_agent(task.prompt.format(token=token), task.max_steps)
     time.sleep(1)  # let the app write its changes to disk
     problem = task.check(sim, token)
@@ -243,6 +253,30 @@ def run_task(task: BenchTask, sim: Sim, run_agent: Callable[[str, int], RunResul
         seconds=result.seconds, input_tokens=result.usage.input_tokens,
         output_tokens=result.usage.output_tokens, trace_dir=result.trace_dir, crashes=result.crashes,
     )
+
+
+def failed_run(task: BenchTask, attempt: int, error: BaseException) -> TaskResult:
+    """The result of a run that could not finish: preparing, the agent or the check broke."""
+    return TaskResult(task=task.id, attempt=attempt, reached=False, detail=f"error: {error}", agent_status="error",
+                      agent_summary="", steps=0, seconds=0.0, input_tokens=0, output_tokens=0, trace_dir="")
+
+
+def run_suite(report: Report, tasks: list[BenchTask], repeat: int, run_one: Callable[[BenchTask, int], TaskResult],
+              on_result: Callable[[TaskResult], None] = lambda result: None,
+              directory: Path = BENCH_DIR) -> Path:
+    """Runs every task `repeat` times. The report is saved after each run, and a run that breaks is recorded
+    as an error: runs already done (and paid for) are never lost to a later one."""
+    path = report.save(directory)
+    for task in tasks:
+        for attempt in range(1, repeat + 1):
+            try:
+                result = run_one(task, attempt)
+            except Exception as error:  # noqa: BLE001 — any failure of one run, recorded rather than fatal
+                result = failed_run(task, attempt, error)
+            report.results.append(result)
+            path = report.save(directory)
+            on_result(result)
+    return path
 
 
 def started_now() -> str:

@@ -479,25 +479,26 @@ def bench_run(
     def run_agent(prompt: str, max_steps: int):
         return Agent(dev, llm, max_steps=max_steps, mode=mode).run(prompt)
 
-    for task in selected:
-        for attempt in range(1, repeat + 1):
-            typer.echo(f"{task.id} #{attempt}… ", nl=False)
-            result = _guard(lambda: bench.run_task(task, sim, run_agent, lambda: dev.client.press("home"), attempt))
-            report.results.append(result)
-            for crash in result.crashes:
-                typer.secho(f"  {crash.splitlines()[0]}", fg=typer.colors.RED)
-            if result.false_success:
-                typer.secho(f"FALSE SUCCESS ({result.detail})", fg=typer.colors.RED, bold=True)
-            elif result.reached:
-                typer.secho(f"reached in {result.steps} steps, {result.seconds}s", fg=typer.colors.GREEN)
-            else:
-                typer.secho(f"not reached: {result.detail} (agent: {result.agent_status})", fg=typer.colors.YELLOW)
+    def run_one(task, attempt):
+        typer.echo(f"{task.id} #{attempt}… ", nl=False)
+        return bench.run_task(task, sim, run_agent, lambda: dev.client.press("home"), attempt)
 
+    def show(result):
+        for crash in result.crashes:
+            typer.secho(f"  {crash.splitlines()[0]}", fg=typer.colors.RED)
+        if result.false_success:
+            typer.secho(f"FALSE SUCCESS ({result.detail})", fg=typer.colors.RED, bold=True)
+        elif result.reached:
+            typer.secho(f"reached in {result.steps} steps, {result.seconds}s", fg=typer.colors.GREEN)
+        else:
+            typer.secho(f"not reached: {result.detail} (agent: {result.agent_status})", fg=typer.colors.YELLOW)
+
+    path = bench.run_suite(report, selected, repeat, run_one, show)
     summary = report.summary()
     typer.echo(f"\nReached {summary['reached']}/{summary['runs']}, false successes: {summary['false_successes']}, "
                f"runs with crashes: {summary['runs_with_crashes']}, "
                f"median {summary['median_steps']} steps / {summary['median_seconds']}s, "
                f"tokens {summary['input_tokens']} in / {summary['output_tokens']} out")
-    typer.echo(f"Report: {report.save()}")
+    typer.echo(f"Report: {path}")
     if summary["reached"] < summary["runs"]:
         raise typer.Exit(1)

@@ -79,7 +79,7 @@ TOOLS = [
     _tool("tap_point", "Tap a screen position in points (top-left origin).",
           {"x": {"type": "number"}, "y": {"type": "number"}, "reason": REASON}),
     _tool("tap_sequence",
-          "Tap several elements in a row within this turn, for controls that disappear quickly. Each step is "
+          "Tap several elements (at most 6) in a row within this turn, for controls that disappear quickly. Each step is "
           "either an index from the current list (label \"\") or the exact label of an element that appears "
           "after the previous step (index -1); the device waits up to 3 s for it.",
           {"steps": {"type": "array", "items": {
@@ -128,6 +128,8 @@ MAX_FINAL_REJECTIONS = 2
 SETTLE_SECONDS = 0.6
 MAX_SILENT_TURNS = 3
 HOME_SCREEN = "com.apple.springboard"
+# Closes to the home screen when dismissed: no crash to look for.
+SPOTLIGHT = "com.apple.Spotlight"
 # iOS writes a crash report 2 to 3 s after the crash.
 CRASH_REPORT_WAIT = 4.0
 
@@ -272,7 +274,8 @@ class Agent:
             if previous_listing == listing and last_action not in (None, "wait", "checkpoint_done", "replan"):
                 journal[-1] += " (the screen did not change)"
             # An app that gives way to the home screen unasked has usually crashed.
-            if app == HOME_SCREEN and previous_app not in (None, HOME_SCREEN) and last_action != "press_home":
+            if (app == HOME_SCREEN and previous_app not in (None, HOME_SCREEN, SPOTLIGHT)
+                    and last_action != "press_home"):
                 journal[-1] += f" — then {self._closed_note(previous_app, action_started)}"
             previous_listing, previous_app = listing, app
             if reliable and not plan:
@@ -420,7 +423,7 @@ class Agent:
                     outcome = "ok"
                 case "tap_sequence":
                     try:
-                        steps = sequence_steps(args["steps"], elements)
+                        steps = sequence_steps(args["steps"], elements, self.device.elements)
                     except ValueError as error:
                         return False, f"error: {error}; nothing was tapped"
                     client.sequence(steps)

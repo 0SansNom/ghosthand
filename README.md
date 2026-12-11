@@ -142,7 +142,15 @@ The same check applies to `ios_tap` in the MCP server.
 Video player controls and some menus disappear before the next turn. `tap_sequence` sends several taps in one
 request; the runner performs them on the device, and a step given by label waits (up to 3 s) for that element to
 appear after the previous tap, then for it to stop moving. When several elements carry the label, the one in front
-(a sheet over its page) is tapped. A failing step stops the sequence and reports which steps were done.
+(a sheet over its page) is tapped. A failing step stops the sequence and reports which steps were done. A step
+given by index is found again on the screen just before the sequence starts, as a single tap is, in case it moved.
+A sequence has at most 6 steps.
+
+### Landscape
+
+Apps that turn with the device work in landscape: the element list, screenshots and text read off the screen all
+follow the app's orientation. The home screen stays in portrait on an iPhone. In landscape, Safari never tells
+XCUITest that its animations are over, so each action there waits about a minute before going ahead.
 
 ### Wheels and sliders
 
@@ -195,7 +203,8 @@ Safari history). No model judges the result. Prompts carry a value unique to eac
 
 The agent's own verdict is recorded next to the device's. A **false success**, where the agent reports success and
 the device disagrees, is counted separately: it is the failure that matters most. Reports, with steps, time and
-tokens per run, are written to `~/.ghosthand/bench/`.
+tokens per run, are written to `~/.ghosthand/bench/` after each run. A run that breaks (the agent, a check) is
+recorded as an error and the benchmark goes on, so the runs already done are never lost.
 
 On a fresh simulator, an app's first launch shows screens that later launches do not (Calendar's welcome page,
 permission prompts). To compare runs, open each app once first, or compare runs made on the same simulator.
