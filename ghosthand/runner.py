@@ -374,6 +374,15 @@ def start(target: Target, timeout: float | None = None,
     raise RunnerError(f"runner did not answer within {timeout:.0f}s, see {log}\n{hints}".rstrip())
 
 
+def refresh_known_apps(target: Target) -> None:
+    """After an app is installed or removed: the runner only recognizes apps it was told about."""
+    if is_running(target.udid):
+        try:
+            _sync_known_apps(target, client_for(target.udid))
+        except GhosthandError:
+            pass  # the next `runner start` tells it again
+
+
 def _sync_known_apps(target: Target, client: RunnerClient) -> None:
     """Tell the runner which apps exist so it can tell which one is in front."""
     client.set_known_apps(sorted(list_apps(target)))

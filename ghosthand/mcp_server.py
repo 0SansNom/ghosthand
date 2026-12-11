@@ -7,7 +7,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel
 
-from . import observe, runner, simctl
+from . import apps, observe, runner, simctl
 from .errors import GhosthandError
 from .device import LOCKED_MESSAGE, Device
 from .targets import list_apps, list_targets, resolve_target
@@ -37,6 +37,7 @@ _last_elements: dict[str, list[Element]] = {}
 
 SETTLE_SECONDS = 0.6
 READ_ONLY = ToolAnnotations(readOnlyHint=True)
+REMOVES_DATA = ToolAnnotations(destructiveHint=True)
 
 
 def _device(selector: str | None) -> Device:
@@ -294,6 +295,34 @@ def ios_terminate(bundle_id: str, device: str | None = None) -> str:
     dev = _device(device)
     _call(lambda: dev.client.terminate(bundle_id))
     return _after_action(dev, f"Terminated {bundle_id}")
+
+
+@server.tool(structured_output=False)
+def ios_install(path: str, device: str | None = None) -> str:
+    """Install or update an app from a .app folder, an .ipa or a .zip on this Mac. A simulator needs a
+    simulator build; an iPhone needs a signed device build. Returns the app's bundle ID for ios_launch."""
+    target = _call(lambda: resolve_target(device))
+    bundle = _call(lambda: apps.install(target, path))
+    runner.refresh_known_apps(target)
+    return f"Installed {bundle.name} ({bundle.bundle_id}) on {target.name}"
+
+
+@server.tool(annotations=REMOVES_DATA, structured_output=False)
+def ios_uninstall(bundle_id: str, device: str | None = None) -> str:
+    """Remove an app and all its data. Refused for system apps and for Ghosthand's runner."""
+    target = _call(lambda: resolve_target(device))
+    name = _call(lambda: apps.uninstall(target, bundle_id))
+    runner.refresh_known_apps(target)
+    return f"Removed {name} from {target.name}"
+
+
+@server.tool(annotations=REMOVES_DATA, structured_output=False)
+def ios_reset_app(bundle_id: str, device: str | None = None) -> str:
+    """Simulators only: make an app's next launch a first launch (same build, data erased, permission
+    prompts asked again). On an iPhone, use ios_uninstall then ios_install."""
+    target = _call(lambda: resolve_target(device))
+    name = _call(lambda: apps.reset(target, bundle_id))
+    return f"Reset {name}: its next launch is a first launch"
 
 
 @server.tool(annotations=READ_ONLY, structured_output=False)

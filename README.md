@@ -125,6 +125,7 @@ The runner starts on the first call. No API key is needed: Claude Code does the 
 | `ios_launch` / `ios_terminate` | open / quit an app |
 | `ios_open_url` | URL or deep link |
 | `ios_apps` | installed apps |
+| `ios_install` / `ios_uninstall` / `ios_reset_app` | install your build, remove an app, give it a first launch again (see [Your own apps](#your-own-apps)) |
 | `ios_devices` / `ios_boot` | list targets / get one ready (and start its runner) |
 | `ios_run_task` / `ios_task_status` / `ios_task_cancel` | hand a whole task to the built-in agent |
 
@@ -214,6 +215,26 @@ On the command line: `ghosthand adjust -i 7 0.5`.
 From an MCP client: `ios_run_task` starts the agent in the background, `ios_task_status` follows it and
 `ios_task_cancel` stops it. The server uses the key in the Keychain (`ghosthand key set`), or one in its environment
 (`claude mcp add … -e ANTHROPIC_API_KEY=…`).
+
+## Your own apps
+
+To test an app you are building, install it, run it, and start it from scratch between two runs:
+
+```bash
+uv run ghosthand install build/MyApp.app       # a .app folder, an .ipa, or a .zip of a .app
+uv run ghosthand launch com.example.MyApp
+uv run ghosthand quit com.example.MyApp        # quit it; it keeps its data
+uv run ghosthand reset com.example.MyApp       # simulator: same build, data erased, permissions asked again
+uv run ghosthand uninstall com.example.MyApp   # remove it and its data
+```
+
+- A simulator takes a simulator build (`xcodebuild … -destination 'generic/platform=iOS Simulator'`); an iPhone takes
+  a signed device build (`-destination 'generic/platform=iOS'`). The build is read first: one made for the other kind
+  of device is refused with this hint, before anything is sent.
+- `reset` reinstalls the build already on the simulator. This also clears its App Group folders and its answers to
+  permission prompts, which deleting files would leave. An iPhone cannot give an app back, so there it is
+  `uninstall` then `install`.
+- System apps and Ghosthand's own runner are never removed or reset.
 
 ## Diagnostics
 

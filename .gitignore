@@ -4,3 +4,4 @@ __pycache__/
 Runner/GhosthandRunner.xcodeproj/xcuserdata/
 Runner/GhosthandRunner.xcodeproj/project.xcworkspace/xcuserdata/
 .pytest_cache/
+.DS_Store
