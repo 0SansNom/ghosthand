@@ -1,0 +1,214 @@
+"""Add Ghosthand's MCP server to the AI tools on this Mac, and say where it is set up.
+
+Each client keeps its servers in its own file and format. Editing them follows three rules:
+- only the `ghosthand` entry changes; every other key and server is kept as it was;
+- a file that cannot be read safely (JSON with comments, a broken file) is never rewritten:
+  the command says what to add by hand instead;
+- the previous file is kept next to it as `<name>.bak` before any change.
+
+Claude Code is set up through its own CLI (`claude mcp add`), which knows its scopes.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from .errors import GhosthandError
+
+NAME = "ghosthand"
+
+
+class ClientError(GhosthandError):
+    pass
+
+
+@dataclass(frozen=True)
+class Client:
+    key: str
+    name: str
+    path: Callable[[], Path | None]  # its config file; None for Claude Code (set up through its CLI)
+    detect: Callable[[], bool]
+    style: str  # "mcpServers" | "vscode" | "codex" | "claude-cli"
+    restart: str
+
+
+def _home() -> Path:
+    return Path(os.environ.get("HOME", str(Path.home())))
+
+
+def _support(*parts: str) -> Path:
+    return _home() / "Library" / "Application Support" / Path(*parts)
+
+
+CLIENTS = [
+    Client("claude-code", "Claude Code", lambda: None, lambda: shutil.which("claude") is not None,
+           "claude-cli", "Start a new Claude Code session."),
+    Client("claude-desktop", "Claude Desktop", lambda: _support("Claude", "claude_desktop_config.json"),
+           lambda: _support("Claude").is_dir(), "mcpServers", "Quit and reopen Claude."),
+    Client("cursor", "Cursor", lambda: _home() / ".cursor" / "mcp.json",
+           lambda: (_home() / ".cursor").is_dir() or _support("Cursor").is_dir(), "mcpServers",
+           "Cursor picks it up in Settings > MCP; turn it on there if it is off."),
+    Client("vscode", "VS Code", lambda: _support("Code", "User", "mcp.json"),
+           lambda: _support("Code", "User").is_dir(), "vscode", "Run “MCP: List Servers” and start ghosthand."),
+    Client("windsurf", "Windsurf", lambda: _home() / ".codeium" / "windsurf" / "mcp_config.json",
+           lambda: (_home() / ".codeium" / "windsurf").is_dir(), "mcpServers", "Refresh the MCP servers in Windsurf."),
+    Client("gemini", "Gemini CLI", lambda: _home() / ".gemini" / "settings.json",
+           lambda: (_home() / ".gemini").is_dir() or shutil.which("gemini") is not None, "mcpServers",
+           "Start a new Gemini CLI session."),
+    Client("codex", "Codex", lambda: _home() / ".codex" / "config.toml",
+           lambda: (_home() / ".codex").is_dir() or shutil.which("codex") is not None, "codex",
+           "Start a new Codex session."),
+]
+BY_KEY = {client.key: client for client in CLIENTS}
+
+
+def client(key: str) -> Client:
+    try:
+        return BY_KEY[key]
+    except KeyError:
+        raise ClientError(f"unknown client {key!r}; one of: {', '.join(BY_KEY)}") from None
+
+
+def detected() -> list[Client]:
+    return [c for c in CLIENTS if c.detect()]
+
+
+# --- entries ---------------------------------------------------------------------------------------------
+
+def _entry(style: str, command: list[str]) -> dict:
+    entry = {"command": command[0], "args": command[1:]}
+    return {"type": "stdio", **entry} if style == "vscode" else entry
+
+
+def _servers_key(style: str) -> str:
+    return "servers" if style == "vscode" else "mcpServers"
+
+
+def _read_json(path: Path) -> dict:
+    if not path.exists() or not path.read_text().strip():
+        return {}
+    try:
+        data = json.loads(path.read_text())
+    except json.JSONDecodeError:
+        raise ClientError(f"{path} is not plain JSON (comments, or a typo), so Ghosthand leaves it alone") from None
+    if not isinstance(data, dict):
+        raise ClientError(f"{path} does not hold a JSON object, so Ghosthand leaves it alone")
+    return data
+
+
+def _codex_block(command: list[str]) -> str:
+    return (f"[mcp_servers.{NAME}]\ncommand = {json.dumps(command[0])}\n"
+            f"args = {json.dumps(command[1:], ensure_ascii=False)}\n")
+
+
+_CODEX_TABLE = re.compile(rf"^\[mcp_servers\.{NAME}\]\n(?:(?!\[).*\n?)*", re.MULTILINE)
+
+
+def _read_toml(path: Path) -> tuple[str, dict]:
+    text = path.read_text() if path.exists() else ""
+    try:
+        return text, tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        raise ClientError(f"{path} is not valid TOML, so Ghosthand leaves it alone") from None
+
+
+def _write(path: Path, text: str) -> None:
+    """Keep the previous file as .bak, then replace it in one step (no half-written config)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        shutil.copy2(path, path.with_name(path.name + ".bak"))
+    temporary = path.with_name(path.name + ".ghosthand-tmp")
+    temporary.write_text(text)
+    os.replace(temporary, path)
+
+
+# --- status, add, remove ---------------------------------------------------------------------------------
+
+def status(c: Client, command: list[str]) -> str:
+    """'set up', 'outdated' (another command), 'not set up', or 'unreadable: …'."""
+    try:
+        current = _current(c)
+    except ClientError as error:
+        return f"unreadable: {error}"
+    if current is None:
+        return "not set up"
+    same = current.get("command") == command[0] and list(current.get("args", [])) == command[1:]
+    return "set up" if same else "outdated"
+
+
+def _current(c: Client) -> dict | None:
+    if c.style == "claude-cli":
+        # Read, not `claude mcp get`: its output joins the arguments with spaces, ambiguous for paths with spaces.
+        return _read_json(_home() / ".claude.json").get("mcpServers", {}).get(NAME)
+    path = c.path()
+    if c.style == "codex":
+        return _read_toml(path)[1].get("mcp_servers", {}).get(NAME)
+    return _read_json(path).get(_servers_key(c.style), {}).get(NAME)
+
+
+def add(c: Client, command: list[str], scope: str = "user") -> str:
+    """Set the entry up, or update it. Returns what was done."""
+    state = status(c, command)
+    if state.startswith("unreadable"):
+        raise ClientError(f"{state[len('unreadable: '):]}. Add this by hand:\n{manual(c, command)}")
+    if state == "set up":
+        return "already set up"
+    if c.style == "claude-cli":
+        if state == "outdated":
+            subprocess.run(["claude", "mcp", "remove", NAME, "--scope", scope], capture_output=True)
+        result = subprocess.run(["claude", "mcp", "add", "--scope", scope, NAME, "--", *command],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            raise ClientError((result.stderr or result.stdout).strip())
+    elif c.style == "codex":
+        path = c.path()
+        text, _ = _read_toml(path)
+        block = _codex_block(command)
+        text = _CODEX_TABLE.sub(lambda m: block + "\n" * m.group(0).endswith("\n\n"), text, count=1) if _CODEX_TABLE.search(text) else \
+            (text.rstrip("\n") + "\n\n" if text.strip() else "") + block
+        tomllib.loads(text)  # never write a file the client could not read
+        _write(path, text)
+    else:
+        path = c.path()
+        data = _read_json(path)
+        data.setdefault(_servers_key(c.style), {})[NAME] = _entry(c.style, command)
+        _write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return "updated" if state == "outdated" else "added"
+
+
+def remove(c: Client, scope: str = "user") -> bool:
+    """Take the entry out. Returns False when there was none."""
+    if c.style == "claude-cli":
+        return subprocess.run(["claude", "mcp", "remove", NAME, "--scope", scope], capture_output=True).returncode == 0
+    path = c.path()
+    if c.style == "codex":
+        text, data = _read_toml(path)
+        if NAME not in data.get("mcp_servers", {}):
+            return False
+        text = re.sub(r"\n{3,}", "\n\n", _CODEX_TABLE.sub("", text, count=1)).strip("\n") + "\n"
+        tomllib.loads(text)
+        _write(path, text if text.strip() else "")
+        return True
+    data = _read_json(path)
+    servers = data.get(_servers_key(c.style), {})
+    if NAME not in servers:
+        return False
+    del servers[NAME]
+    _write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return True
+
+
+def manual(c: Client, command: list[str]) -> str:
+    """What to add by hand to this client's file."""
+    if c.style == "claude-cli":
+        return "claude mcp add --scope user ghosthand -- " + " ".join(command)
+    if c.style == "codex":
+        return f"In {c.path()}:\n{_codex_block(command)}"
+    snippet = {_servers_key(c.style): {NAME: _entry(c.style, command)}}
+    return f"In {c.path()}:\n{json.dumps(snippet, indent=2, ensure_ascii=False)}"

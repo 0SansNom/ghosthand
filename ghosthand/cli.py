@@ -575,19 +575,69 @@ def mcp_serve() -> None:
     serve()
 
 
+ClientsArgument = Annotated[Optional[list[str]], typer.Argument(
+    help="Clients: claude-code, claude-desktop, cursor, vscode, windsurf, gemini, codex.", show_default=False)]
+ScopeOption = Annotated[str, typer.Option(help="Claude Code only: user (all projects), project (.mcp.json) or local.")]
+
+
+def _pick_clients(names: list[str] | None, every: bool, verb: str) -> list:
+    from . import mcp_clients
+    if names:
+        return [_guard(lambda n=n: mcp_clients.client(n)) for n in names]
+    found = mcp_clients.detected()
+    if not found:
+        _fail("no MCP client found on this Mac (" + ", ".join(c.name for c in mcp_clients.CLIENTS) + ")")
+    if every:
+        return found
+    if not sys.stdin.isatty():
+        _fail(f"name the clients to {verb} (found here: {', '.join(c.key for c in found)}), or pass --all")
+    return [c for c in found if typer.confirm(f"{verb.capitalize()} Ghosthand in {c.name}?", default=True)]
+
+
 @mcp_app.command("install")
 def mcp_install(
-    scope: Annotated[str, typer.Option(help="user (all projects), project (.mcp.json) or local.")] = "user",
+    clients: ClientsArgument = None,
+    every: Annotated[bool, typer.Option("--all", help="Every client found on this Mac, without asking.")] = False,
+    scope: ScopeOption = "user",
 ) -> None:
-    """Register the server in Claude Code (`claude mcp add`)."""
-    if shutil.which("claude") is None:
-        _fail("`claude` CLI not found. Add the server by hand: " + " ".join(_serve_command()))
-    command = ["claude", "mcp", "add", "--scope", scope, "ghosthand", "--", *_serve_command()]
-    result = subprocess.run(command, capture_output=True, text=True)
-    if result.returncode != 0:
-        _fail(result.stderr.strip() or result.stdout.strip())
-    typer.echo(result.stdout.strip() or "ghosthand server added.")
-    typer.echo("Restart Claude Code to load the ios_* tools.")
+    """Add the MCP server to AI tools on this Mac. No client named: ask for each one found."""
+    from . import mcp_clients
+    command = _serve_command()
+    failed = False
+    for c in _pick_clients(clients, every, "set up"):
+        try:
+            done = mcp_clients.add(c, command, scope)
+        except GhosthandError as error:
+            failed = True
+            typer.echo(f"✗ {c.name}: {error}", err=True)
+            continue
+        typer.echo(f"✓ {c.name}: {done}." + ("" if done == "already set up" else f" {c.restart}"))
+    if failed:
+        raise typer.Exit(1)
+
+
+@mcp_app.command("status")
+def mcp_status() -> None:
+    """Where the MCP server is set up, for every client Ghosthand knows."""
+    from . import mcp_clients
+    command = _serve_command()
+    for c in mcp_clients.CLIENTS:
+        state = mcp_clients.status(c, command) if c.detect() else "not on this Mac"
+        typer.echo(f"{c.name:<15} {state}")
+    typer.echo(f"\nServer command: {' '.join(command)}")
+
+
+@mcp_app.command("uninstall")
+def mcp_uninstall(
+    clients: ClientsArgument = None,
+    every: Annotated[bool, typer.Option("--all", help="Every client found on this Mac, without asking.")] = False,
+    scope: ScopeOption = "user",
+) -> None:
+    """Take the MCP server out of AI tools. Other servers in their settings are left as they are."""
+    from . import mcp_clients
+    for c in _pick_clients(clients, every, "remove"):
+        removed = _guard(lambda c=c: mcp_clients.remove(c, scope))
+        typer.echo(f"{c.name}: {'removed' if removed else 'was not set up'}.")
 
 
 def _serve_command() -> list[str]:

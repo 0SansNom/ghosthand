@@ -37,7 +37,7 @@ If the shell says `ghosthand: command not found`, run `uv tool update-shell` and
 
 From a clone, `uv tool install .` does the same, and `uv run ghosthand start` works without installing. The installed
 command carries the runner's sources and builds it on first use (a few minutes), and rebuilds it once after an
-update. `ghosthand mcp install` registers the installed command with Claude Code.
+update. `ghosthand mcp install` adds the installed command to Claude Code, Cursor, VS Code and other AI tools.
 
 One command checks Xcode, picks the device (your iPhone, or a booted simulator, else it boots one), starts
 Ghosthand on it, asks for an Anthropic API key if there is none, and opens the console. Whatever it cannot do
@@ -102,14 +102,22 @@ How it works:
   address is resolved once at startup, because each mDNS lookup of `<udid>.coredevice.local` takes several seconds;
 - screenshots are downscaled to point size and JPEG-encoded on the iPhone: about 30 KB instead of 1.7 MB.
 
-## With Claude Code (MCP)
+## With Claude Code, Cursor, VS Code… (MCP)
 
 ```bash
-ghosthand mcp install                   # installed: = claude mcp add --scope user ghosthand -- <path>/ghosthand mcp serve
-uv run ghosthand mcp install            # from a clone: = … -- uv --directory <here> run ghosthand mcp serve
+ghosthand mcp install                   # asks, for each AI tool found on this Mac
+ghosthand mcp install cursor vscode     # or name them; --all: every one found
+ghosthand mcp status                    # where it is set up
+ghosthand mcp uninstall cursor          # take it out again
 ```
 
-Restart Claude Code, then ask for example: *"On the simulator, open Settings and turn on dark mode."*
+Supported: Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI and Codex. Claude Code is set up with its
+own `claude mcp add` (`--scope user`, `project` or `local`). For the others, only the `ghosthand` entry of the
+settings file changes, and the previous file is kept as `<name>.bak`. A file Ghosthand cannot read safely, such as
+JSON with comments, is left alone: the command prints what to add by hand. From a clone, the server runs with
+`uv --directory <clone> run ghosthand mcp serve`; once installed, with the `ghosthand` command.
+
+Restart the tool, then ask for example: *"On the simulator, open Settings and turn on dark mode."*
 The runner starts on the first call. No API key is needed: Claude Code does the thinking.
 
 | Tool | Purpose |
