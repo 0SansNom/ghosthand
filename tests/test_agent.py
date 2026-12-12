@@ -380,7 +380,7 @@ def test_dismissing_spotlight_to_the_home_screen_is_not_a_crash(tmp_path, monkey
 
 def test_a_tap_sequence_uses_where_elements_are_now(tmp_path, monkeypatch):
     monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
-    agent, client, llm = make_agent(tmp_path, [
+    agent, client, _ = make_agent(tmp_path, [
         Decision("tap_sequence", {"steps": [{"index": 0, "label": ""}, {"index": -1, "label": "Wi-Fi"}],
                                   "reason": "open it"}),
         Decision("finish", {"success": True, "summary": "done"}),

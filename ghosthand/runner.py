@@ -121,14 +121,8 @@ class RunnerClient:
     def terminate(self, bundle_id: str) -> None:
         self._post("/terminate", bundleId=bundle_id)
 
-    def app_states(self, bundle_ids: list[str]) -> dict[str, str]:
-        return self._post("/app-state", bundleIds=bundle_ids)["states"]
-
     def open_url(self, url: str) -> None:
         self._post("/open-url", url=url)
-
-    def set_current_app(self, bundle_id: str | None) -> None:
-        self._post("/current-app", bundleId=bundle_id)
 
     def set_orientation(self, orientation: str) -> dict:
         return self._post("/orientation", orientation=orientation)
@@ -217,10 +211,6 @@ def products_dir(kind: str) -> Path:
     return DERIVED_DATA / kind
 
 
-def simulator_products() -> Path:
-    return products_dir("simulator")
-
-
 def find_xctestrun(products: Path) -> Path | None:
     matches = sorted((products / "Build" / "Products").glob("*.xctestrun"))
     return matches[0] if matches else None
@@ -257,12 +247,6 @@ def build(target: Target) -> Path:
     if xctestrun is None:
         raise RunnerError(f"build succeeded but no .xctestrun found under {products}")
     return xctestrun
-
-
-def build_for_simulator() -> Path:
-    from .simctl import Simulator
-
-    return build(Simulator("", "", "", ""))
 
 
 def _needs_build(target: Target, xctestrun: Path | None) -> bool:
