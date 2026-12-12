@@ -18,6 +18,12 @@ from .paths import DERIVED_DATA, RUNNER_PROJECT, RUNNERS_DIR
 from .targets import Target, list_apps
 
 DEFAULT_PORT = 8100
+# How long a request may take. XCUITest itself waits up to about a minute for an app that keeps animating
+# before it acts (61 s seen in a Contacts menu): giving up sooner reports a working runner as unreachable,
+# and the requests queued behind the slow one fail too.
+REQUEST_SECONDS = 90.0
+# The runner's own test: the bundle also holds the runner's unit tests, which must not run on every start.
+SERVER_TEST = "GhosthandRunnerUITests/RunnerTests/testRunServer"
 # Free-account provisioning profiles expire after 7 days; rebuild a little before.
 DEVICE_BUILD_MAX_AGE = 6 * 24 * 3600
 
@@ -27,7 +33,7 @@ class RunnerError(GhosthandError):
 
 
 class RunnerClient:
-    def __init__(self, base_url: str, timeout: float = 30.0, token: str = ""):
+    def __init__(self, base_url: str, timeout: float = REQUEST_SECONDS, token: str = ""):
         self.base_url = base_url
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         self._http = httpx.Client(base_url=base_url, timeout=timeout, headers=headers)
@@ -87,7 +93,7 @@ class RunnerClient:
         """Tap several things in one request; see `targeting.sequence_steps`."""
         # Each step may wait `timeout` for its element, then for the app to settle after the tap.
         self._request("POST", "/sequence", json={"steps": steps, "timeout": float(timeout)},
-                      timeout=30 + len(steps) * (timeout + 5))
+                      timeout=REQUEST_SECONDS + len(steps) * (timeout + 5))
 
     def adjust(self, x: float, y: float, value: str | float) -> str:
         """Set the picker wheel or slider (0 to 1) at a point; returns its new value. A wheel takes one of its
@@ -294,11 +300,11 @@ def _hints(log: Path) -> list[str]:
     return list(dict.fromkeys(hint for marker, hint in DEVICE_HINTS.items() if marker in text))
 
 
-def client_from(state: RunnerState, timeout: float = 30.0) -> RunnerClient:
+def client_from(state: RunnerState, timeout: float = REQUEST_SECONDS) -> RunnerClient:
     return RunnerClient(state.base_url, timeout=timeout, token=state.token)
 
 
-def client_for(udid: str, timeout: float = 30.0) -> RunnerClient:
+def client_for(udid: str, timeout: float = REQUEST_SECONDS) -> RunnerClient:
     state = load_state(udid)
     if state is None:
         raise RunnerError(f"no runner started for {udid}; run `ghosthand runner start`")
@@ -347,7 +353,8 @@ def start(target: Target, timeout: float | None = None,
     env = {**os.environ, "TEST_RUNNER_GHOSTHAND_PORT": str(port), "TEST_RUNNER_GHOSTHAND_TOKEN": token}
     with log.open("wb") as out:
         process = subprocess.Popen(
-            ["xcodebuild", "test-without-building", "-xctestrun", str(xctestrun), "-destination", f"id={udid}"],
+            ["xcodebuild", "test-without-building", "-xctestrun", str(xctestrun), "-destination", f"id={udid}",
+             f"-only-testing:{SERVER_TEST}"],
             stdout=out, stderr=subprocess.STDOUT, env=env, start_new_session=True,
         )
     state = RunnerState(udid=udid, port=port, pid=process.pid, log=str(log), url=url, token=token)

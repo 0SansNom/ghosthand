@@ -71,3 +71,18 @@ def test_device_errors_are_json(setup, monkeypatch):
     monkeypatch.setattr(console, "device", unavailable)
     response = client.get("/api/devices/U9/screen.jpg")
     assert response.status_code == 409 and "no runner" in response.json()["error"]
+
+
+@pytest.mark.parametrize("value", ["abc", 0, 101, 100000, True, 12.5, None])
+def test_the_step_limit_is_checked(setup, value):
+    client, _, _ = setup
+    reply = client.post("/api/tasks", json={"task": "x", "device": "U", "maxSteps": value})
+    assert reply.status_code == 400
+    assert "maxSteps" in reply.json()["error"]
+
+
+def test_the_task_manager_refuses_an_endless_run():
+    from ghosthand.tasks import MAX_STEPS, TaskManager
+
+    with pytest.raises(ValueError, match="between 1 and"):
+        TaskManager().start("x", device=None, max_steps=MAX_STEPS + 1)

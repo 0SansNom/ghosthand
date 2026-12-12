@@ -12,9 +12,19 @@
 uv run pytest        # no device or API key needed: fake model and fake runner
 ```
 
+The runner's request reader has its own Swift tests, run on a simulator:
+
+```bash
+xcodebuild test -project Runner/GhosthandRunner.xcodeproj -scheme GhosthandRunner \
+  -destination "platform=iOS Simulator,name=iPhone 17" \
+  -only-testing:GhosthandRunnerUITests/HTTPRequestTests CODE_SIGNING_ALLOWED=NO
+```
+
+`runner start` runs only `RunnerTests/testRunServer`, so these never run on a device.
+
 ## Runner API
 
-Every request must send `Authorization: Bearer <token>`. `runner start` creates the token and stores it in `~/.ghosthand/runners/`. On the simulator the listener also accepts only connections from this Mac; an iPhone is reached through the CoreDevice tunnel, with the same token.
+Every request must send `Authorization: Bearer <token>`, checked as soon as the headers arrive. `runner start` creates the token and stores it in `~/.ghosthand/runners/`. Bodies are capped at 1 MB and headers at 64 KB, and a connection that has not sent a whole request within 10 s is closed. A request may take up to 90 s: XCUITest itself waits about a minute for an app that keeps animating. On the simulator the listener also accepts only connections from this Mac; an iPhone is reached through the CoreDevice tunnel, with the same token.
 
 | Route | Purpose |
 |---|---|

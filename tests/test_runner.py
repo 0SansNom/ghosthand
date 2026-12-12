@@ -75,3 +75,28 @@ def test_tap_element_forwards_the_hold():
     device = Device(target(), client)
     assert device.tap_element(0, 1.5).label == "OK"
     assert client.calls == [(10.0, 5.0, 1.5)]
+
+
+def test_a_request_outlasts_xcuitests_own_wait():
+    # XCUITest waits up to about a minute for an app that keeps animating before it acts:
+    # the client must still be waiting when the runner answers.
+    assert runner.RunnerClient("http://127.0.0.1:9")._http.timeout.read >= 90
+    state = RunnerState("U", 8100, 99, "log", url="http://127.0.0.1:8100", token="t")
+    assert runner.client_from(state)._http.timeout.read >= 90
+
+
+def test_start_runs_only_the_server_test(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "RUNNERS_DIR", tmp_path)
+    monkeypatch.setattr(runner, "load_state", lambda udid: None)
+    monkeypatch.setattr(runner, "find_xctestrun", lambda products: tmp_path / "Runner.xctestrun")
+    monkeypatch.setattr(runner, "_needs_build", lambda target, xctestrun: False)
+    launched = []
+
+    def popen(args, **kwargs):
+        launched.append(args)
+        raise RuntimeError("launched")
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen)
+    with pytest.raises(RuntimeError, match="launched"):
+        runner.start(target())
+    assert f"-only-testing:{runner.SERVER_TEST}" in launched[0]

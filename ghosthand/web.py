@@ -19,7 +19,7 @@ from .observe import prepare
 from .paths import TRACES_DIR
 from .planning import plan_to_dicts
 from .targets import list_targets, resolve_target
-from .tasks import Task, TaskManager
+from .tasks import MAX_STEPS, Task, TaskManager
 from .tree import render
 
 STATIC = Path(__file__).parent / "static"
@@ -136,11 +136,15 @@ class Console:
         mode = body.get("mode", "fast")
         if mode not in ("fast", "reliable"):
             raise ApiError(400, "mode must be fast or reliable")
+        max_steps = body.get("maxSteps", 30)
+        if isinstance(max_steps, bool) or not isinstance(max_steps, int):
+            raise ApiError(400, "maxSteps must be a whole number")
+        if not 1 <= max_steps <= MAX_STEPS:
+            raise ApiError(400, f"maxSteps must be between 1 and {MAX_STEPS}")
         udid = body.get("device") or resolve_target().udid
         device = self.device(udid, start=True)
         try:
-            entry = self.tasks.start(text, device, max_steps=int(body.get("maxSteps", 30)), mode=mode,
-                                     model=body.get("model"))
+            entry = self.tasks.start(text, device, max_steps=max_steps, mode=mode, model=body.get("model"))
         except RuntimeError as error:
             raise ApiError(409, str(error)) from error
         return task_dict(entry)
