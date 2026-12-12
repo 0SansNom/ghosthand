@@ -31,6 +31,11 @@ final class Router {
     private(set) var shouldStop = false
     /// The app the host last launched or activated; the tree and gestures target it.
     private var currentBundleID: String?
+    /// Apps that never stop animating (Safari on an iPhone, with its welcome card): XCUITest waits for their
+    /// animations to end before and after each action, up to minutes. Once one action took that long, the
+    /// runner stops waiting for that app's animations; waiting for its event loop to be idle stays.
+    private var restless: Set<String> = []
+    static let restlessSeconds: TimeInterval = 10
     private var pendingIssues: [String] = []
     /// Installed apps, sent by the host, used to find the foreground app.
     private var knownApps: [String] = []
@@ -43,6 +48,8 @@ final class Router {
 
     func handle(_ request: HTTPRequest) -> HTTPResponse {
         pendingIssues.removeAll()
+        let started = Date()
+        defer { noteRestless(request, seconds: Date().timeIntervalSince(started)) }
         do {
             let response = try route(request)
             if !pendingIssues.isEmpty {
@@ -57,11 +64,44 @@ final class Router {
         }
     }
 
+    /// An XCUIApplication, told not to wait for the animations of an app known to animate without end.
+    private func application(_ bundleID: String, waitForAnimations: Bool = true) -> XCUIApplication {
+        let app = XCUIApplication(bundleIdentifier: bundleID)
+        if !waitForAnimations || restless.contains(bundleID) {
+            Self.waitForAnimations(app, false)
+        }
+        return app
+    }
+
+    /// XCUIApplication's own switch (not in its public header): checked before use, so a later Xcode without it
+    /// only loses the speed-up.
+    private static func waitForAnimations(_ app: XCUIApplication, _ wait: Bool) {
+        if app.responds(to: NSSelectorFromString("setIdleAnimationWaitEnabled:")) {
+            app.setValue(wait, forKey: "idleAnimationWaitEnabled")
+        }
+    }
+
+    /// Actions that wait for the app to settle. One of them slower than `restlessSeconds` (beyond what it asked
+    /// for: a long press, a slow swipe) means the app never settles: stop waiting for its animations.
+    private func noteRestless(_ request: HTTPRequest, seconds: TimeInterval) {
+        let waits = ["/tap", "/swipe", "/type", "/press", "/adjust", "/launch", "/terminate"]
+        guard seconds > Self.restlessSeconds, request.method == "POST", waits.contains(request.path) else { return }
+        let body = (try? request.json()) ?? [:]
+        let asked = (body["duration"] as? Double ?? 0) + (body["seconds"] as? Double ?? 0)
+        guard seconds - asked > Self.restlessSeconds else { return }
+        let appID = request.path == "/launch" ? body["bundleId"] as? String : activeAppID()
+        if let appID, appID != Self.springboardID, !restless.contains(appID) {
+            restless.insert(appID)
+            NSLog("Ghosthand: \(appID) took \(Int(seconds)) s to settle; no longer waiting for its animations")
+        }
+    }
+
     private func route(_ request: HTTPRequest) throws -> HTTPResponse {
         switch (request.method, request.path) {
         case ("GET", "/health"):
             let system = try systemUI()
-            return .json(["ok": true, "currentApp": activeAppID(system), "locked": system.locked])
+            return .json(["ok": true, "currentApp": activeAppID(system), "locked": system.locked,
+                          "restless": restless.sorted()])
 
         case ("GET", "/screen"):
             let size = layout().size
@@ -103,7 +143,7 @@ final class Router {
         case ("GET", "/tree"):
             let system = try systemUI()
             let appID = request.query["bundleId"] ?? activeAppID(system)
-            let app = XCUIApplication(bundleIdentifier: appID)
+            let app = application(appID)
             let maxDepth = Int(request.query["maxDepth"] ?? "") ?? 60
             var tree = serialize(try app.snapshot(), depth: 0, maxDepth: maxDepth)
             tree["bundleId"] = appID
@@ -158,7 +198,7 @@ final class Router {
             // Picker wheels and sliders: a swipe lands on a value only by luck, XCUITest sets it exactly.
             let body = try request.json()
             let point = CGPoint(x: try number(body, "x"), y: try number(body, "y"))
-            let app = XCUIApplication(bundleIdentifier: activeAppID())
+            let app = application(activeAppID())
             let at = { (query: XCUIElementQuery) in
                 query.allElementsBoundByIndex.last { $0.frame.contains(point) }
             }
@@ -225,7 +265,8 @@ final class Router {
         case ("POST", "/launch"):
             let body = try request.json()
             let bundleID = try string(body, "bundleId")
-            let app = XCUIApplication(bundleIdentifier: bundleID)
+            // Ready means its event loop is idle; an app may animate for minutes after (Safari's welcome card).
+            let app = application(bundleID, waitForAnimations: false)
             if body["relaunch"] as? Bool == true {
                 app.launch()
             } else {
@@ -276,7 +317,7 @@ final class Router {
         case ("POST", "/terminate"):
             let body = try request.json()
             let bundleID = try string(body, "bundleId")
-            XCUIApplication(bundleIdentifier: bundleID).terminate()
+            application(bundleID).terminate()
             if currentBundleID == bundleID { currentBundleID = nil }
             return .json(["ok": true])
 
@@ -286,7 +327,7 @@ final class Router {
             let body = try request.json()
             guard let ids = body["bundleIds"] as? [String] else { throw RunnerError.badRequest("missing 'bundleIds'") }
             var states: [String: String] = [:]
-            for id in ids { states[id] = stateName(XCUIApplication(bundleIdentifier: id).state) }
+            for id in ids { states[id] = stateName(application(id).state) }
             return .json(["states": states])
 
         case ("POST", "/open-url"):
@@ -353,7 +394,7 @@ final class Router {
             #endif
             node.children.forEach(visit)
         }
-        visit(try XCUIApplication(bundleIdentifier: Self.springboardID).snapshot())
+        visit(try application(Self.springboardID).snapshot())
         return system
     }
 
@@ -396,7 +437,7 @@ final class Router {
             guard let frame = (element as? XCUIElementAttributes)?.frame else { return false }
             return !Self.fillsScreen(frame)
         }
-        return XCUIApplication(bundleIdentifier: bundleID).windows.matching(smaller).firstMatch.exists
+        return application(bundleID).windows.matching(smaller).firstMatch.exists
     }
 
     private func isSmallerThanScreen(_ node: [String: Any]) -> Bool {
@@ -424,7 +465,7 @@ final class Router {
     private func layout() -> Layout {
         let portrait = UIScreen.main.bounds.size
         // SpringBoard stays in portrait on an iPhone; only an app turns with the device.
-        let app = XCUIApplication(bundleIdentifier: currentBundleID ?? Self.springboardID)
+        let app = application(currentBundleID ?? Self.springboardID)
         guard app.state == .runningForeground else { return Layout(size: portrait) }
         let frame = app.frame
         guard frame.width > frame.height else { return Layout(size: portrait) }
@@ -443,18 +484,18 @@ final class Router {
     }
 
     private func isForeground(_ bundleID: String) -> Bool {
-        XCUIApplication(bundleIdentifier: bundleID).state == .runningForeground
+        application(bundleID).state == .runningForeground
     }
 
     private func activeApp() -> XCUIApplication {
-        XCUIApplication(bundleIdentifier: activeAppID())
+        application(activeAppID())
     }
 
     /// The app owning keyboard focus. System UI such as Spotlight runs in its own
     /// process, so the current app isn't always the one being typed into.
     private func focusedApp() -> XCUIApplication? {
-        let candidates = [activeApp(), XCUIApplication(bundleIdentifier: Self.spotlightID),
-                          XCUIApplication(bundleIdentifier: Self.springboardID)]
+        let candidates = [activeApp(), application(Self.spotlightID),
+                          application(Self.springboardID)]
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
         return candidates.first { app in
             app.state == .runningForeground && app.descendants(matching: .any).matching(focused).firstMatch.exists
@@ -486,7 +527,7 @@ final class Router {
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             for owner in appIDs {
-                let all = XCUIApplication(bundleIdentifier: owner).descendants(matching: .any)
+                let all = application(owner).descendants(matching: .any)
                 var matches = all.matching(tappable).allElementsBoundByIndex
                 if matches.isEmpty { matches = all.matching(wanted).allElementsBoundByIndex }
                 // A sheet comes after the view it covers in the tree, so the last match on screen
@@ -498,7 +539,7 @@ final class Router {
                     throw RunnerError.actionFailed("\(name) is under a floating window (\(video.label))")
                 }
                 // The keyboard lies over the app too: a tap under it would type a key.
-                let keyboard = XCUIApplication(bundleIdentifier: owner).keyboards.firstMatch
+                let keyboard = application(owner).keyboards.firstMatch
                 if element.elementType != .key, keyboard.exists, keyboard.frame.contains(center) {
                     throw RunnerError.actionFailed("\(name) is under the keyboard")
                 }
@@ -528,7 +569,7 @@ final class Router {
 
     /// Screen coordinates in points, from the top-left corner.
     private func coordinate(x: Double, y: Double, in appID: String? = nil) -> XCUICoordinate {
-        XCUIApplication(bundleIdentifier: appID ?? activeAppID())
+        application(appID ?? activeAppID())
             .coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             .withOffset(CGVector(dx: x, dy: y))
     }
@@ -536,7 +577,7 @@ final class Router {
     private func statusBarFrame() -> CGRect {
         let orientation = XCUIDevice.shared.orientation.rawValue
         if let frame = statusBarFrames[orientation] { return frame }
-        let statusBar = XCUIApplication(bundleIdentifier: Self.springboardID).statusBars.firstMatch
+        let statusBar = application(Self.springboardID).statusBars.firstMatch
         guard statusBar.exists else { return .null }  // hidden (full-screen video): ask again later
         statusBarFrames[orientation] = statusBar.frame
         return statusBar.frame
