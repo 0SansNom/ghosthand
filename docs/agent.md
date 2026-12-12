@@ -9,8 +9,10 @@ uv run ghosthand traces                  # recent runs
 Each step is **one independent request** to the model: the task, a text journal of previous steps and the current
 screen (numbered elements + annotated screenshot). The model answers with **exactly one action**
 (`tap_element`, `tap_point`, `tap_sequence`, `adjust`, `long_press_element`, `drag`, `pinch`, `swipe`, `swipe_points`,
-`type_text`, `press_home`, `launch_app`, `open_url`, `wait` or `finish`) and a one-sentence reason. `tap_element` can
-double tap, and `type_text` can replace what a field holds.
+`type_text`, `press_home`, `launch_app`, `open_url`, `wait_for_text`, `wait` or `finish`) and a one-sentence reason.
+`tap_element` can double tap, `type_text` can replace what a field holds, and `swipe` can scroll the list or panel
+around an element (`within`) rather than the screen's middle. `wait_for_text` returns as soon as a text shows or
+leaves, in the element tree or drawn on screen, so the agent does not spend steps guessing how long to wait.
 
 - Old screenshots are never resent: only the text journal grows, so the cost per step stays flat.
 - An action with no visible effect is reported to the model ("the screen did not change"), and so are errors.

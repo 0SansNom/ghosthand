@@ -454,3 +454,16 @@ def test_a_pinch_out_of_range_is_refused(tmp_path):
     agent.run("Zoom a lot")
     assert not hasattr(client, "pinched")
     assert "scale must be between 0.1 and 10" in llm.prompts[-1]
+
+
+def test_wait_for_text_and_a_swipe_within_reach_the_device(tmp_path):
+    steps = [
+        decision("wait_for_text", text="general", gone=False, seconds=2),
+        decision("swipe", direction="up", within=0),
+        decision("finish", success=True, summary="done"),
+    ]
+    agent, client, llm = make_agent(tmp_path, steps)
+    agent.run("Wait, then scroll")
+    journal = llm.prompts[-1]
+    assert '"general" showed after' in journal  # "Général" on screen, any case, accents aside
+    assert "is not inside a list or a scrolling view" in journal  # a lone button: refused, nothing scrolled

@@ -16,6 +16,9 @@ STRUCTURAL = {
 }
 
 
+# Views that scroll their own content: a swipe "within" an element scrolls the smallest one around it.
+SCROLLABLE = {"ScrollView", "Table", "CollectionView", "WebView"}
+
 # The `covered_by` of an element under the keyboard.
 KEYBOARD = "the keyboard"
 
@@ -75,6 +78,28 @@ def _visible(frame: dict, screen_w: float, screen_h: float) -> bool:
 
 def _contains(frame: dict, x: float, y: float) -> bool:
     return frame["x"] <= x <= frame["x"] + frame["width"] and frame["y"] <= y <= frame["y"] + frame["height"]
+
+
+def scroll_area(tree: dict, x: float, y: float, screen_w: float, screen_h: float) -> dict | None:
+    """The on-screen part of the smallest scrollable view (a list, a sheet's content, a web page) that holds the
+    point, as a frame; None when nothing scrolls there."""
+    best: dict | None = None
+
+    def walk(node: dict) -> None:
+        nonlocal best
+        frame = node.get("frame")
+        if frame and node.get("type") in SCROLLABLE and _contains(frame, x, y):
+            left, top = max(frame["x"], 0), max(frame["y"], 0)
+            right, bottom = min(frame["x"] + frame["width"], screen_w), min(frame["y"] + frame["height"], screen_h)
+            shown = {"x": left, "y": top, "width": right - left, "height": bottom - top}
+            if shown["width"] > 1 and shown["height"] > 1 and (
+                    best is None or shown["width"] * shown["height"] < best["width"] * best["height"]):
+                best = shown
+        for child in node.get("children", []):
+            walk(child)
+
+    walk(tree)
+    return best
 
 
 def flatten(tree: dict, screen_w: float, screen_h: float) -> list[Element]:
