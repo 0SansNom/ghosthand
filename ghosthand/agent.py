@@ -117,8 +117,9 @@ TOOLS = [
     _tool("swipe_points", "Swipe between two points in points, e.g. from the left edge to go back.",
           {"from_x": {"type": "number"}, "from_y": {"type": "number"},
            "to_x": {"type": "number"}, "to_y": {"type": "number"}, "reason": REASON}),
-    _tool("type_text", "Type into the focused text field.",
+    _tool("type_text", "Type into a text field: give its index to tap it first, or leave it out for the focused one.",
           {"text": {"type": "string"},
+           "index": {"type": "integer", "description": "The field to tap first; saves a separate tap step."},
            "press_enter": {"type": "boolean", "description": "Press Return after typing (submit, search)."},
            "replace": {"type": "boolean",
                        "description": "Erase what the field already holds first (an old search, a wrong value)."},
@@ -149,7 +150,6 @@ RELIABLE_TOOLS = TOOLS + [
 MODES = ("fast", "reliable")
 MAX_FINAL_REJECTIONS = 2
 
-SETTLE_SECONDS = 0.6
 MAX_SILENT_TURNS = 3
 HOME_SCREEN = "com.apple.springboard"
 # Closes to the home screen when dismissed: no crash to look for.
@@ -524,9 +524,14 @@ class Agent:
                     client.swipe(float(args["from_x"]), float(args["from_y"]), float(args["to_x"]), float(args["to_y"]))
                     outcome = "ok"
                 case "type_text":
-                    client.type_text(args["text"] + ("\n" if args.get("press_enter") else ""),
-                                     clear=bool(args.get("replace")))
-                    outcome = "ok"
+                    text = args["text"] + ("\n" if args.get("press_enter") else "")
+                    if "index" in args and int(args["index"]) >= 0:
+                        target, current = self._on_screen(elements, int(args["index"]), "nothing was typed")
+                        self.device.type_into(current, text, clear=bool(args.get("replace")))
+                        outcome = f"ok (typed into {target.describe()})"
+                    else:
+                        client.type_text(text, clear=bool(args.get("replace")))
+                        outcome = "ok"
                 case "press_home":
                     client.press("home")
                     outcome = "ok"
@@ -546,7 +551,10 @@ class Agent:
             return False, f"error: bad arguments ({error})"
         except GhosthandError as error:
             return False, f"error: {error}"
-        time.sleep(SETTLE_SECONDS)
+        try:
+            self.device.settle()
+        except GhosthandError:
+            pass  # the next look at the screen reports it
         return True, outcome
 
     def _on_screen(self, elements: list[Element], index: int, nothing: str) -> tuple[Element, Element]:

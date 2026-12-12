@@ -35,7 +35,6 @@ server = MCPServer("ghosthand", instructions=INSTRUCTIONS)
 # Elements from each device's latest observation: [index] in a tap refers to what the model last saw.
 _last_elements: dict[str, list[Element]] = {}
 
-SETTLE_SECONDS = 0.6
 READ_ONLY = ToolAnnotations(readOnlyHint=True)
 REMOVES_DATA = ToolAnnotations(destructiveHint=True)
 
@@ -69,7 +68,7 @@ def _snapshot(dev: Device, screen_text: bool = True) -> tuple[str, list[Element]
 
 
 def _after_action(dev: Device, done: str) -> str:
-    time.sleep(SETTLE_SECONDS)
+    _call(dev.settle)
     listing, _ = _snapshot(dev)
     return f"{done}\n\nScreen now:\n{listing}"
 
@@ -387,16 +386,22 @@ def ios_pinch(scale: float, index: int | None = None, x: float | None = None, y:
 
 
 @server.tool(structured_output=False)
-def ios_type(text: str, clear_first: bool = False, device: str | None = None) -> str:
-    """Type text into the field that has keyboard focus (tap the field first). Use "\\n" for Return.
+def ios_type(text: str, clear_first: bool = False, index: int | None = None, device: str | None = None) -> str:
+    """Type text into a field: the one at `index`, tapped first, or else the one that has keyboard focus.
+    Use "\\n" for Return.
 
     Args:
         text: What to type; "" with clear_first just empties the field.
         clear_first: Erase what the field already holds first (an old search, a wrong value).
+        index: The field to tap first, from ios_screen; saves a separate ios_tap.
         device: Simulator name or UDID.
     """
     dev = _device(device)
-    _call(lambda: dev.client.type_text(text, clear=clear_first))
+    if index is not None:
+        _element, current = _element_now(dev, index, "nothing was typed")
+        _call(lambda: dev.type_into(current, text, clear=clear_first))
+    else:
+        _call(lambda: dev.client.type_text(text, clear=clear_first))
     done = "Cleared the field" + (f" and typed {text!r}" if text else "") if clear_first else f"Typed {text!r}"
     return _after_action(dev, done)
 
