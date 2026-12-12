@@ -115,7 +115,8 @@ Supported: Claude Code, Claude Desktop, Grok Build (formerly Cursor; `cursor` st
 Antigravity are set up with their own commands (`claude mcp add`, with `--scope user`, `project` or `local`;
 `agy mcp add`). For the others, only the `ghosthand` entry of the
 settings file changes, and the previous file is kept as `<name>.bak`. A file Ghosthand cannot read safely, such as
-JSON with comments, is left alone: the command prints what to add by hand. From a clone, the server runs with
+JSON with comments, is left alone: the command prints what to add by hand. Claude Desktop starts the servers of
+its settings file only while "Allow local MCP servers" is on; an organization can turn it off for its members. From a clone, the server runs with
 `uv --directory <clone> run ghosthand mcp serve`; once installed, with the `ghosthand` command.
 
 Restart the tool, then ask for example: *"On the simulator, open Settings and turn on dark mode."*
