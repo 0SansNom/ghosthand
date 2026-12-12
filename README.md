@@ -211,8 +211,15 @@ A sequence has at most 6 steps.
 ### Landscape
 
 Apps that turn with the device work in landscape: the element list, screenshots and text read off the screen all
-follow the app's orientation. The home screen stays in portrait on an iPhone. In landscape, Safari never tells
-XCUITest that its animations are over, so each action there waits about a minute before going ahead.
+follow the app's orientation. The home screen stays in portrait on an iPhone.
+
+### Apps that never stop animating
+
+Some apps never tell XCUITest that their animations are over (Safari on an iPhone, with its welcome card, or in
+landscape), and XCUITest waits for that before and after each action, up to minutes. The runner does not wait for
+animations when it opens an app: it waits for the app to be in front and ready. When an action still takes over
+10 s more than it asked for, the runner stops waiting for that app's animations until it restarts
+(`/health` lists these apps).
 
 ### Wheels and sliders
 

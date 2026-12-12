@@ -272,6 +272,7 @@ final class Router {
             } else {
                 app.activate()
             }
+            _ = app.wait(for: .runningForeground, timeout: 5)  // without the animation wait, it may still be coming up
             currentBundleID = bundleID
             return .json(["ok": true, "state": stateName(app.state)])
 
