@@ -31,7 +31,6 @@ Every request must send `Authorization: Bearer <token>`. `runner start` creates 
 | `POST /press` `{button}` | `home` (`volumeUp`/`volumeDown` on an iPhone) |
 | `POST /launch` `{bundleId, relaunch?}` | open an app |
 | `POST /terminate` `{bundleId}` | quit an app |
-| `POST /app-state` `{bundleIds}` | state of each app |
 | `POST /known-apps` `{bundleIds}` | installed apps, used to find the foreground one (sent at startup) |
 | `POST /open-url` `{url}` | open a URL or deep link |
 | `POST /shutdown` | stop the runner |

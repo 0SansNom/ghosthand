@@ -322,25 +322,10 @@ final class Router {
             if currentBundleID == bundleID { currentBundleID = nil }
             return .json(["ok": true])
 
-        case ("POST", "/app-state"):
-            // XCUITest has no public "which app is in front" call, so the host
-            // passes candidates (e.g. installed apps) and we report each state.
-            let body = try request.json()
-            guard let ids = body["bundleIds"] as? [String] else { throw RunnerError.badRequest("missing 'bundleIds'") }
-            var states: [String: String] = [:]
-            for id in ids { states[id] = stateName(application(id).state) }
-            return .json(["states": states])
-
         case ("POST", "/open-url"):
             let body = try request.json()
             guard let url = URL(string: try string(body, "url")) else { throw RunnerError.badRequest("invalid 'url'") }
             XCUIDevice.shared.system.open(url)
-            return .json(["ok": true])
-
-        case ("POST", "/current-app"):
-            // Lets the host point the runner at an app it opened another way (simctl, URL…).
-            let body = try request.json()
-            currentBundleID = body["bundleId"] as? String
             return .json(["ok": true])
 
         case ("POST", "/known-apps"):
