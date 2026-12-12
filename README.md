@@ -19,9 +19,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="Ghosthand's console: a task typed in plain words, the agent's steps as it works on an iPhone simulator, then a step-by-step replay" width="100%">
+  <img src="docs/demo.gif" alt="Ghosthand's console: one sentence asks for a contact and an event; the agent plans checkpoints, works through Contacts and Calendar on an iPhone simulator, each checkpoint confirmed on screen, then a step-by-step replay" width="100%">
   <br>
-  <em>Turning on dark mode on a simulator, then replaying the run step by step (2× speed). <a href="docs/demo.mp4">Full-quality video</a>.</em>
+  <em>Two apps, one sentence: a contact, then an event, each checkpoint confirmed on screen (3× speed). <a href="docs/demo.mp4">Full-quality video</a>.</em>
 </p>
 
 ## Why Ghosthand
