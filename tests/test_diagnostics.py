@@ -66,9 +66,9 @@ def test_the_apps_own_logs_are_kept_first(monkeypatch):
     assert [line.message for line in fold_logs(lines, "com.example.notes")] == ["own error", "framework 3"]
 
 
-def test_an_iphones_logs_are_refused_with_the_reason():
+def test_an_iphones_logs_without_a_capture_say_how_to_get_them():
     phone = PhysicalDevice("UDID", "iPhone", "iOS 27.3", "paired", "wired", "enabled")
-    with pytest.raises(DiagnosticsError, match="only root"):
+    with pytest.raises(DiagnosticsError, match="only be read live: start a capture"):
         diagnostics.error_logs(phone, datetime.now(timezone.utc), "com.example.notes")
 
 

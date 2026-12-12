@@ -7,6 +7,12 @@ def no_real_crash_reports(monkeypatch):
     monkeypatch.setattr("ghosthand.diagnostics.crashes", lambda target, since, bundle_id=None, apps_only=False: [])
 
 
+@pytest.fixture(autouse=True)
+def no_live_logs(monkeypatch):
+    """Runs read the device's live log; tests must not open a real simulator's or iPhone's."""
+    monkeypatch.setattr("ghosthand.agent.READ_LIVE_LOGS", False)
+
+
 class MemoryKeyring:
     """Stands in for the macOS Keychain: tests must never read or write the real one."""
 
