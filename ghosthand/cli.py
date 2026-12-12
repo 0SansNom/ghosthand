@@ -617,12 +617,12 @@ def mcp_install(
 
 
 @mcp_app.command("status")
-def mcp_status() -> None:
+def mcp_status(scope: ScopeOption = "user") -> None:
     """Where the MCP server is set up, for every client Ghosthand knows."""
     from . import mcp_clients
     command = _serve_command()
     for c in mcp_clients.CLIENTS:
-        state = mcp_clients.status(c, command) if c.detect() else "not on this Mac"
+        state = mcp_clients.status(c, command, scope) if c.detect() else "not on this Mac"
         typer.echo(f"{c.name:<15} {state}")
     typer.echo(f"\nServer command: {' '.join(command)}")
 

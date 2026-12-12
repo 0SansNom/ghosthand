@@ -74,3 +74,23 @@ def test_reset_is_refused_on_an_iphone_with_the_way_to_do_it(monkeypatch):
     monkeypatch.setattr(apps, "list_apps", lambda target: {"com.example.Notes": {"CFBundleDisplayName": "Notes"}})
     with pytest.raises(AppError, match="ghosthand uninstall com.example.Notes.*ghosthand install"):
         apps.reset(PHONE, "com.example.Notes")
+
+
+def test_reset_keeps_the_build_when_the_reinstall_fails(tmp_path, monkeypatch):
+    bundle = _app(tmp_path, _info())
+    monkeypatch.setattr(apps, "list_apps", lambda target: {"com.example.Notes": {"CFBundleDisplayName": "Notes"}})
+    monkeypatch.setattr(apps, "RESET_KEPT_DIR", tmp_path / "kept")
+
+    class Done:
+        def __init__(self, code=0, out=""):
+            self.returncode, self.stdout, self.stderr = code, out, "install failed: no space"
+
+    def run(command, **kwargs):
+        if "get_app_container" in command:
+            return Done(out=str(bundle) + "\n")
+        return Done(1 if command[2] == "install" else 0)
+    monkeypatch.setattr(apps.subprocess, "run", run)
+    with pytest.raises(AppError, match="its build is kept at .*ghosthand install"):
+        apps.reset(SIM, "com.example.Notes")
+    kept = list((tmp_path / "kept").glob("com.example.Notes-*/Notes.app"))
+    assert len(kept) == 1 and (kept[0] / "Info.plist").is_file()

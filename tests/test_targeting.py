@@ -160,3 +160,22 @@ def test_the_client_retries_a_wheel_with_the_row_meant():
     assert sent == ["7", "7 minutes"]
     with pytest.raises(RunnerError, match='no row "75"'):
         client.adjust(10, 20, "75")
+
+
+def test_a_wheel_row_with_a_comma_is_found_though_it_arrives_in_pieces():
+    from ghosthand.runner import RunnerClient
+    from ghosthand.targeting import row_candidates
+    real = ["Today", "Sat, Dec 13", "Sun, Dec 14"]
+    pieces = ", ".join(real).split(", ")  # what XCUITest's message gives the runner
+    assert row_candidates("Dec 13", pieces)[:2] == ["Dec 13", "Sat, Dec 13"]
+    client = RunnerClient("http://runner")
+    sent = []
+
+    def post(path, **body):
+        sent.append(body["value"])
+        if body["value"] in real:
+            return {"ok": True, "value": body["value"]}
+        return {"ok": False, "rows": pieces, "value": "Today"}
+    client._post = post
+    assert client.adjust(10, 20, "13") == "Sat, Dec 13"
+    assert sent == ["13", "Dec 13", "Sat, Dec 13"]

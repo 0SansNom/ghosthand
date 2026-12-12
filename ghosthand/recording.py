@@ -46,6 +46,15 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def _wait_gone(pid: int, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while _alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def current(udid: str) -> Recording | None:
     try:
         recording = Recording(**json.loads(_state_file(udid).read_text()))
@@ -106,11 +115,14 @@ def stop(target: Target) -> tuple[Path, float]:
             child.wait(timeout=15)
         except subprocess.TimeoutExpired:
             pass
-    deadline = time.monotonic() + 15
-    while _alive(recording.pid) and time.monotonic() < deadline:
-        time.sleep(0.1)
+    if not _wait_gone(recording.pid, 15):
+        os.kill(recording.pid, signal.SIGTERM)  # simctl did not finish: stop it, the file may be unusable
+        if not _wait_gone(recording.pid, 5):
+            # Still recording: keep following it, so a later `stop` can try again and `start` refuses a second one.
+            raise RecordingError(f"the recording of {target.name} (process {recording.pid}) does not stop; "
+                                 f"try `ghosthand record stop` again, or end that process")
     _state_file(target.udid).unlink(missing_ok=True)
     path = Path(recording.path)
-    if _alive(recording.pid) or not path.exists() or path.stat().st_size == 0:
+    if not path.exists() or path.stat().st_size == 0:
         raise RecordingError(f"the recording did not finish cleanly; see {RECORDINGS_DIR / (target.udid + '.log')}")
     return path, time.time() - recording.started

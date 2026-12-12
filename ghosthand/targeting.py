@@ -102,6 +102,23 @@ def pick_row(value: str, rows: list[str]) -> str:
     raise ValueError(f'the wheel has no row "{value}"; its rows: {_some(rows)}')
 
 
+def row_candidates(row: str, rows: list[str]) -> list[str]:
+    """What `row` may really be. The runner learns a wheel's rows from XCUITest's message, which joins them with
+    ", ", so a row holding a comma ("Sat, Dec 13") arrives cut in pieces. The piece comes first, then the piece
+    joined with its neighbours, shortest first."""
+    if row not in rows:
+        return [row]
+    i = rows.index(row)
+    found = [row]
+    for size in (2, 3):
+        for start in range(i - size + 1, i + 1):
+            if 0 <= start and start + size <= len(rows):
+                joined = ", ".join(rows[start:start + size])
+                if joined not in found:
+                    found.append(joined)
+    return found
+
+
 def _fold(text: str) -> str:
     """Case, accents and spacing aside: "Décembre " and "decembre" are the same."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
