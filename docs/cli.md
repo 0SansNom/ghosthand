@@ -37,13 +37,20 @@ uv sync
 uv run ghosthand boot "iPhone 17"     # boot a simulator
 uv run ghosthand runner start         # build (first time) and start the runner
 uv run ghosthand tree                 # visible elements, numbered (--text: plus text read off the screen)
-uv run ghosthand tap -i 4             # tap element [4]
+uv run ghosthand tap -i 4             # tap element [4] (--hold 1 for a long press, --double for a double tap)
 uv run ghosthand launch com.apple.Preferences
 uv run ghosthand swipe up
-uv run ghosthand type "hello"
+uv run ghosthand drag --from 3 --to 7  # press, hold, move and drop: reorder a list (or X1 Y1 X2 Y2)
+uv run ghosthand pinch 2              # zoom a map, photo or page in (0.5 zooms out; -i N for the view under [N])
+uv run ghosthand type "hello"         # --clear erases what the field holds first; type --clear "" empties it
 uv run ghosthand screenshot screen.png
 uv run ghosthand doctor
 ```
+
+A drag reorders list rows (Reminders, table views) and moves things inside apps. Icons on the home screen do not
+follow it: iOS enters its edit mode, but its drag does not answer XCUITest's synthesized touches. A pinch zooms
+the view under the point at the view's center (XCUITest pinches elements, not points). Clearing a field deletes
+the characters before the cursor; a cursor in the middle of the text leaves the rest, and Ghosthand says so.
 
 Default target: the only booted simulator, else the only reachable iPhone. Otherwise pick one with `--device "iPhone 17"` or `GHOSTHAND_DEVICE`.
 The runner is rebuilt automatically when its Swift sources change. Its logs are in `~/.ghosthand/runners/`.

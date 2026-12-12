@@ -33,11 +33,13 @@ Every request must send `Authorization: Bearer <token>`, checked as soon as the 
 | `GET /screenshot?format=jpeg` | full-resolution PNG, or a point-sized JPEG |
 | `GET /text?level=fast` | text read off the screen (Vision, accurate unless `fast`), in points; status bar excluded |
 | `GET /tree?bundleId=&maxDepth=` | raw accessibility tree of the foreground app (+ system alerts) |
-| `POST /tap` `{x, y, duration?}` | tap or long press, in points |
+| `POST /tap` `{x, y, duration?, taps?}` | tap, long press, or double tap (`taps: 2`), in points |
 | `POST /sequence` `{steps: [{x, y} \| {label?, identifier?}], timeout?}` | taps in a row; a labeled step waits for its element |
 | `POST /adjust` `{x, y, value}` | set the picker wheel (`value`: a row) or slider (`value`: 0 to 1) at a point |
-| `POST /swipe` `{fromX, fromY, toX, toY, duration?}` | swipe |
+| `POST /swipe` `{fromX, fromY, toX, toY, duration?, hold?, holdAtEnd?}` | swipe; with `hold`, a drag |
+| `POST /pinch` `{x, y, scale}` | pinch the zoomable view under the point, at its center |
 | `POST /type` `{text}` | type into the focused field |
+| `POST /erase` `{count?}` | Delete key, `count` times or for the whole field; answers how many characters are `left` |
 | `POST /press` `{button}` | `home` (`volumeUp`/`volumeDown` on an iPhone) |
 | `POST /launch` `{bundleId, relaunch?}` | open an app |
 | `POST /terminate` `{bundleId}` | quit an app |

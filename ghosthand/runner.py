@@ -83,10 +83,13 @@ class RunnerClient:
         params = None if accurate else {"level": "fast"}
         return self._request("GET", "/text", params=params).json()["texts"]
 
-    def tap(self, x: float, y: float, duration: float | None = None) -> None:
-        body = {"x": float(x), "y": float(y)}
+    def tap(self, x: float, y: float, duration: float | None = None, taps: int = 1) -> None:
+        """A tap, a long press (`duration` seconds) or a double tap (`taps=2`)."""
+        body: dict = {"x": float(x), "y": float(y)}
         if duration:
             body["duration"] = float(duration)
+        elif taps == 2:
+            body["taps"] = 2
         self._post("/tap", **body)
 
     def sequence(self, steps: list[dict], timeout: float = 3.0) -> None:
@@ -111,12 +114,37 @@ class RunnerClient:
             raise RunnerError(f'the wheel did not take its own row "{row}"')
         return answer["value"]
 
-    def swipe(self, from_x: float, from_y: float, to_x: float, to_y: float, duration: float = 0.3) -> None:
-        self._post("/swipe", fromX=float(from_x), fromY=float(from_y), toX=float(to_x), toY=float(to_y),
-                   duration=float(duration))
+    def swipe(self, from_x: float, from_y: float, to_x: float, to_y: float, duration: float = 0.3,
+              hold: float = 0.0, hold_at_end: float = 0.0) -> None:
+        body = {"fromX": float(from_x), "fromY": float(from_y), "toX": float(to_x), "toY": float(to_y),
+                "duration": float(duration)}
+        if hold:
+            body["hold"] = float(hold)
+        if hold_at_end:
+            body["holdAtEnd"] = float(hold_at_end)
+        self._post("/swipe", **body)
 
-    def type_text(self, text: str) -> None:
-        self._post("/type", text=text)
+    def drag(self, from_x: float, from_y: float, to_x: float, to_y: float, hold: float = 1.0) -> None:
+        """Press and hold to pick a thing up (a list row, an icon), move it, and drop it: a swipe would only
+        scroll or fling."""
+        self.swipe(from_x, from_y, to_x, to_y, duration=0.8, hold=hold, hold_at_end=0.5)
+
+    def pinch(self, x: float, y: float, scale: float) -> dict:
+        """Zoom the view under the point (a map, a photo, a web page), at its center: above 1 zooms in."""
+        return self._post("/pinch", x=float(x), y=float(y), scale=float(scale))
+
+    def erase(self, count: int | None = None) -> int:
+        """Delete `count` characters before the cursor of the focused field, or all of them; returns how many
+        are left (those after the cursor)."""
+        body = {"count": int(count)} if count is not None else {}
+        return int(self._post("/erase", **body).get("left", 0))
+
+    def type_text(self, text: str, clear: bool = False) -> None:
+        """Type into the focused field; with `clear`, erase what it holds first."""
+        if clear and (left := self.erase()):
+            raise RunnerError(f"{left} characters stayed after the cursor: tap the end of the field, then try again")
+        if text or not clear:
+            self._post("/type", text=text)
 
     def press(self, button: str) -> None:
         self._post("/press", button=button)

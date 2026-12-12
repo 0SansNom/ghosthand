@@ -120,9 +120,24 @@ def ios_observe(screenshot: bool = True, annotate: bool = True, read_text: bool 
     return [listing, Image(data=jpeg, format="jpeg")]
 
 
+def _element_now(dev, index: int, nothing: str):
+    """Element [index] of the latest observation, and where it is now: refuses one that is gone or covered."""
+    elements = _last_elements.get(dev.target.udid) or _snapshot(dev)[1]
+    if not 0 <= index < len(elements):
+        raise ToolError(f"No element [{index}] in the latest observation ({len(elements)} elements). "
+                        "Call ios_observe.")
+    element = elements[index]
+    current = relocate(element, _call(dev.elements))
+    if current is None:
+        raise ToolError(f"{element.describe()} is no longer on screen; {nothing}. Call ios_observe.")
+    if error := covered_error(current):
+        raise ToolError(f"{error}.")
+    return element, current
+
+
 @server.tool(structured_output=False)
 def ios_tap(index: int | None = None, x: float | None = None, y: float | None = None,
-            hold_seconds: float = 0.0, device: str | None = None) -> str:
+            hold_seconds: float = 0.0, double: bool = False, device: str | None = None) -> str:
     """Tap an element by [index] from the latest observation, or a point (x, y) in points.
 
     Args:
@@ -130,24 +145,21 @@ def ios_tap(index: int | None = None, x: float | None = None, y: float | None = 
         x: Horizontal position in points (with y, instead of index).
         y: Vertical position in points.
         hold_seconds: Press duration for a long press (e.g. 1.0); 0 for a normal tap.
+        double: Double tap (zoom a photo or a map, select a word).
         device: Simulator name or UDID.
     """
     dev = _device(device)
+    if double and hold_seconds:
+        raise ToolError("A tap is either held (hold_seconds) or double, not both.")
+    taps = 2 if double else 1
     hold = hold_seconds or None
-    elements = _last_elements.get(dev.target.udid) or _snapshot(dev)[1]
+    verb = "Double-tapped" if double else "Tapped"
     if index is not None:
-        if not 0 <= index < len(elements):
-            raise ToolError(f"No element [{index}] in the latest observation ({len(elements)} elements). "
-                            "Call ios_observe.")
-        element = elements[index]
-        current = relocate(element, _call(dev.elements))
-        if current is None:
-            raise ToolError(f"{element.describe()} is no longer on screen; nothing was tapped. Call ios_observe.")
-        if error := covered_error(current):
-            raise ToolError(f"{error}.")
-        _call(lambda: dev.client.tap(*current.center, hold))
+        element, current = _element_now(dev, index, "nothing was tapped")
+        _call(lambda: dev.client.tap(*current.center, hold, taps=taps))
         note = " (it had moved; tapped its new position)" if moved(element, current) else ""
-        return _after_action(dev, f"Tapped {element.describe()}{note}")
+        return _after_action(dev, f"{verb} {element.describe()}{note}")
+    elements = _last_elements.get(dev.target.udid) or _snapshot(dev)[1]
     if x is None or y is None:
         raise ToolError("Give either index, or both x and y.")
     before, after = element_at(elements, x, y), element_at(_call(dev.elements), x, y)
@@ -155,8 +167,8 @@ def ios_tap(index: int | None = None, x: float | None = None, y: float | None = 
         now = after.describe() if after else "nothing listed"
         raise ToolError(f"The screen changed at ({x:.0f}, {y:.0f}): it was {before.describe()}, now {now}; "
                         "nothing was tapped. Call ios_observe.")
-    _call(lambda: dev.client.tap(x, y, hold))
-    return _after_action(dev, f"Tapped ({x:.0f}, {y:.0f})")
+    _call(lambda: dev.client.tap(x, y, hold, taps=taps))
+    return _after_action(dev, f"{verb} ({x:.0f}, {y:.0f})")
 
 
 @server.tool(structured_output=False)
@@ -172,16 +184,7 @@ def ios_adjust(index: int, value: str, device: str | None = None) -> str:
         device: Simulator name or UDID.
     """
     dev = _device(device)
-    elements = _last_elements.get(dev.target.udid) or _snapshot(dev)[1]
-    if not 0 <= index < len(elements):
-        raise ToolError(f"No element [{index}] in the latest observation ({len(elements)} elements). "
-                        "Call ios_observe.")
-    element = elements[index]
-    current = relocate(element, _call(dev.elements))
-    if current is None:
-        raise ToolError(f"{element.describe()} is no longer on screen; nothing was changed. Call ios_observe.")
-    if error := covered_error(current):
-        raise ToolError(f"{error}.")
+    element, current = _element_now(dev, index, "nothing was changed")
     try:
         target = adjust_value(current, value)
     except ValueError as error:
@@ -302,11 +305,78 @@ def ios_swipe(direction: Literal["up", "down", "left", "right"] | None = None,
 
 
 @server.tool(structured_output=False)
-def ios_type(text: str, device: str | None = None) -> str:
-    """Type text into the field that has keyboard focus (tap the field first). Use "\\n" for Return."""
+def ios_drag(from_index: int | None = None, to_index: int | None = None,
+             from_x: float | None = None, from_y: float | None = None,
+             to_x: float | None = None, to_y: float | None = None,
+             hold_seconds: float = 1.0, device: str | None = None) -> str:
+    """Press and hold, move, and drop: reorder a list, move an icon or a calendar event. A swipe only scrolls.
+
+    Args:
+        from_index: Element to pick up, from the latest observation (or from_x, from_y).
+        to_index: Element whose place it goes to (or to_x, to_y).
+        from_x: Start x in points.
+        from_y: Start y in points.
+        to_x: End x in points.
+        to_y: End y in points.
+        hold_seconds: How long to hold before moving, so the app picks it up (0.5 to 3).
+        device: Simulator name or UDID.
+    """
     dev = _device(device)
-    _call(lambda: dev.client.type_text(text))
-    return _after_action(dev, f"Typed {text!r}")
+
+    def end(index, x, y, which):
+        if index is not None:
+            element, current = _element_now(dev, index, "nothing was moved")
+            return current.center, element.describe()
+        if x is None or y is None:
+            raise ToolError(f"Give {which}_index, or both {which}_x and {which}_y.")
+        return (x, y), f"({x:.0f}, {y:.0f})"
+
+    start, what = end(from_index, from_x, from_y, "from")
+    goal, where = end(to_index, to_x, to_y, "to")
+    _call(lambda: dev.client.drag(*start, *goal, hold=min(max(hold_seconds, 0.5), 3.0)))
+    return _after_action(dev, f"Dragged {what} to {where}")
+
+
+@server.tool(structured_output=False)
+def ios_pinch(scale: float, index: int | None = None, x: float | None = None, y: float | None = None,
+              device: str | None = None) -> str:
+    """Pinch to zoom a map, a photo or a web page. It zooms the view under the element or point, at the
+    view's center; with neither, the middle of the screen.
+
+    Args:
+        scale: Above 1 zooms in (2 doubles), below 1 zooms out (0.5 halves); 0.1 to 10.
+        index: Element index from the latest observation, inside the view to zoom.
+        x: Or a point in points, with y.
+        y: Vertical position in points.
+        device: Simulator name or UDID.
+    """
+    if not 0.1 <= scale <= 10:
+        raise ToolError("scale must be between 0.1 and 10.")
+    dev = _device(device)
+    if index is not None:
+        point = _element_now(dev, index, "nothing was zoomed")[1].center
+    elif x is not None and y is not None:
+        point = (x, y)
+    else:
+        screen = _call(dev.client.screen)
+        point = (screen["width"] / 2, screen["height"] / 2)
+    _call(lambda: dev.client.pinch(*point, scale))
+    return _after_action(dev, f"Zoomed {'in' if scale >= 1 else 'out'} ×{scale:g}")
+
+
+@server.tool(structured_output=False)
+def ios_type(text: str, clear_first: bool = False, device: str | None = None) -> str:
+    """Type text into the field that has keyboard focus (tap the field first). Use "\\n" for Return.
+
+    Args:
+        text: What to type; "" with clear_first just empties the field.
+        clear_first: Erase what the field already holds first (an old search, a wrong value).
+        device: Simulator name or UDID.
+    """
+    dev = _device(device)
+    _call(lambda: dev.client.type_text(text, clear=clear_first))
+    done = "Cleared the field" + (f" and typed {text!r}" if text else "") if clear_first else f"Typed {text!r}"
+    return _after_action(dev, done)
 
 
 @server.tool(structured_output=False)

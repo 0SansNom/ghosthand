@@ -29,7 +29,9 @@ How the device works:
 list; screenshot pixels are screen points, so a position read off the screenshot is a valid tap position.
 - Controls that vanish after a few seconds (video player controls, some menus) can be gone by your next \
 turn: use tap_sequence to tap what is visible and then, by its exact label, what it reveals.
-- To type, tap the text field first; it must show as focused before type_text.
+- To type, tap the text field first; it must show as focused before type_text. To change what a field \
+already holds, type_text with replace.
+- To move something (reorder a list, move an event), use drag, not swipe: a swipe only scrolls.
 - iOS has no back button: tap the back button at the top left of the screen, or swipe_points from \
 (2, mid-height) to (250, mid-height).
 - Content beyond the screen is reached by swiping; "up" moves the finger up and reveals what is below.
@@ -75,7 +77,9 @@ def _tool(name: str, description: str, properties: dict[str, Any]) -> dict:
 
 TOOLS = [
     _tool("tap_element", "Tap the element with this index in the current element list.",
-          {"index": {"type": "integer"}, "reason": REASON}),
+          {"index": {"type": "integer"},
+           "double": {"type": "boolean", "description": "Double tap: zoom a photo or a map, select a word."},
+           "reason": REASON}),
     _tool("tap_point", "Tap a screen position in points (top-left origin).",
           {"x": {"type": "number"}, "y": {"type": "number"}, "reason": REASON}),
     _tool("tap_sequence",
@@ -95,6 +99,15 @@ TOOLS = [
     _tool("long_press_element", "Press and hold an element, e.g. to open a context menu.",
           {"index": {"type": "integer"}, "seconds": {"type": "number", "description": "Usually 1.0."},
            "reason": REASON}),
+    _tool("drag",
+          "Press and hold an element, move it and drop it: reorder a list, move an icon or a calendar event. It "
+          "goes onto the element to_index, or to the point (to_x, to_y) when to_index is -1.",
+          {"from_index": {"type": "integer"}, "to_index": {"type": "integer"},
+           "to_x": {"type": "number"}, "to_y": {"type": "number"}, "reason": REASON}),
+    _tool("pinch",
+          "Pinch to zoom a map, a photo or a web page: scale above 1 zooms in (2 doubles), below 1 zooms out "
+          "(0.5 halves). It zooms the view under the element index, at its center; -1 for the screen's middle.",
+          {"index": {"type": "integer"}, "scale": {"type": "number"}, "reason": REASON}),
     _tool("swipe", "Swipe from the screen center. The direction is the finger's: up reveals content below.",
           {"direction": {"type": "string", "enum": ["up", "down", "left", "right"]}, "reason": REASON}),
     _tool("swipe_points", "Swipe between two points in points, e.g. from the left edge to go back.",
@@ -103,6 +116,8 @@ TOOLS = [
     _tool("type_text", "Type into the focused text field.",
           {"text": {"type": "string"},
            "press_enter": {"type": "boolean", "description": "Press Return after typing (submit, search)."},
+           "replace": {"type": "boolean",
+                       "description": "Erase what the field already holds first (an old search, a wrong value)."},
            "reason": REASON}),
     _tool("press_home", "Go to the home screen.", {"reason": REASON}),
     _tool("launch_app", "Open an installed app by bundle ID (bring it to front if already running).",
@@ -430,19 +445,14 @@ class Agent:
         try:
             match decision.tool:
                 case "tap_element" | "long_press_element":
-                    index = int(args["index"])
-                    if not 0 <= index < len(elements):
-                        return False, f"error: no element [{index}] on this screen"
-                    hold = min(max(float(args.get("seconds", 1.0)), 0.3), 5.0) \
-                        if decision.tool == "long_press_element" else None
-                    target = elements[index]
-                    current = relocate(target, self.device.elements())
-                    if current is None:
-                        return False, f"error: {target.describe()} is no longer on screen; nothing was tapped"
-                    if error := covered_error(current):
-                        return False, f"error: {error}"
-                    client.tap(*current.center, hold)
-                    outcome = f"ok ({target.describe()})"
+                    target, current = self._on_screen(elements, int(args["index"]), "nothing was tapped")
+                    if decision.tool == "long_press_element":
+                        client.tap(*current.center, min(max(float(args.get("seconds", 1.0)), 0.3), 5.0))
+                    elif args.get("double"):
+                        client.tap(*current.center, taps=2)
+                    else:
+                        client.tap(*current.center)
+                    outcome = f"ok ({'double-tapped ' if args.get('double') else ''}{target.describe()})"
                     if moved(target, current):
                         outcome += " (it had moved; tapped its new position)"
                 case "tap_point":
@@ -463,17 +473,30 @@ class Agent:
                     client.sequence(steps)
                     outcome = f"ok ({len(steps)} taps)"
                 case "adjust":
-                    index = int(args["index"])
-                    if not 0 <= index < len(elements):
-                        return False, f"error: no element [{index}] on this screen"
-                    target = elements[index]
-                    current = relocate(target, self.device.elements())
-                    if current is None:
-                        return False, f"error: {target.describe()} is no longer on screen; nothing was changed"
-                    if error := covered_error(current):
-                        return False, f"error: {error}"
+                    target, current = self._on_screen(elements, int(args["index"]), "nothing was changed")
                     value = client.adjust(*current.center, adjust_value(current, args["value"]))
                     outcome = f'ok ({target.describe()} is now "{value}")'
+                case "drag":
+                    target, start = self._on_screen(elements, int(args["from_index"]), "nothing was moved")
+                    if (to_index := int(args["to_index"])) >= 0:
+                        goal, end = self._on_screen(elements, to_index, "nothing was moved")
+                        to, where = end.center, goal.describe()
+                    else:
+                        to = (float(args["to_x"]), float(args["to_y"]))
+                        where = f"({to[0]:.0f}, {to[1]:.0f})"
+                    client.drag(*start.center, *to)
+                    outcome = f"ok (dragged {target.describe()} to {where})"
+                case "pinch":
+                    scale = float(args["scale"])
+                    if not 0.1 <= scale <= 10:
+                        return False, "error: scale must be between 0.1 and 10"
+                    if (index := int(args["index"])) >= 0:
+                        point = self._on_screen(elements, index, "nothing was zoomed")[1].center
+                    else:
+                        screen = client.screen()
+                        point = (screen["width"] / 2, screen["height"] / 2)
+                    client.pinch(*point, scale)
+                    outcome = f"ok (zoomed {'in' if scale >= 1 else 'out'})"
                 case "swipe":
                     self.device.swipe_direction(args["direction"])
                     outcome = "ok"
@@ -481,7 +504,8 @@ class Agent:
                     client.swipe(float(args["from_x"]), float(args["from_y"]), float(args["to_x"]), float(args["to_y"]))
                     outcome = "ok"
                 case "type_text":
-                    client.type_text(args["text"] + ("\n" if args.get("press_enter") else ""))
+                    client.type_text(args["text"] + ("\n" if args.get("press_enter") else ""),
+                                     clear=bool(args.get("replace")))
                     outcome = "ok"
                 case "press_home":
                     client.press("home")
@@ -504,6 +528,18 @@ class Agent:
             return False, f"error: {error}"
         time.sleep(SETTLE_SECONDS)
         return True, outcome
+
+    def _on_screen(self, elements: list[Element], index: int, nothing: str) -> tuple[Element, Element]:
+        """Element [index] of the listing the model saw, and where it is now: refuses one that is gone or covered."""
+        if not 0 <= index < len(elements):
+            raise DeviceError(f"no element [{index}] on this screen")
+        target = elements[index]
+        current = relocate(target, self.device.elements())
+        if current is None:
+            raise DeviceError(f"{target.describe()} is no longer on screen; {nothing}")
+        if error := covered_error(current):
+            raise DeviceError(error)
+        return target, current
 
     def _record(self, trace: Trace, result: RunResult, number: int, app: str, decision: Decision,
                 outcome: str, ok: bool, screenshot: str, started: float,

@@ -53,24 +53,27 @@ class Device:
         screen = self.client.screen()
         return flatten(self.client.tree(bundle_id), screen["width"], screen["height"])
 
-    def tap_element(self, index: int, hold: float | None = None) -> Element:
+    def element(self, index: int) -> Element:
+        """The element [index] on screen now; refuses one that a floating window covers."""
         elements = self.elements()
         if not 0 <= index < len(elements):
             raise DeviceError(f"no element [{index}] on screen ({len(elements)} elements)")
         element = elements[index]
         if error := covered_error(element):
             raise DeviceError(error)
-        self.client.tap(*element.center, hold)
+        return element
+
+    def tap_element(self, index: int, hold: float | None = None, taps: int = 1) -> Element:
+        element = self.element(index)
+        if taps == 2:
+            self.client.tap(*element.center, taps=2)
+        else:
+            self.client.tap(*element.center, hold)
         return element
 
     def adjust_element(self, index: int, value: str) -> tuple[Element, str]:
         """Set a picker wheel or slider; returns the element and its new value."""
-        elements = self.elements()
-        if not 0 <= index < len(elements):
-            raise DeviceError(f"no element [{index}] on screen ({len(elements)} elements)")
-        element = elements[index]
-        if error := covered_error(element):
-            raise DeviceError(error)
+        element = self.element(index)
         try:
             target = adjust_value(element, value)
         except ValueError as error:

@@ -38,9 +38,19 @@ class FakeClient:
         return {"type": "Application", "bundleId": "com.apple.Preferences", "frame": self._frame(0, 0, 400, 800),
                 "children": [{"type": "Button", "label": label, "frame": self._frame(0, 100, 400, 50)}]}
 
-    def tap(self, x, y, duration=None):
-        self.taps.append((x, y))
+    def tap(self, x, y, duration=None, taps=1):
+        self.taps.append((x, y) if taps == 1 else (x, y, "double"))
         self.page = "general"
+
+    def drag(self, from_x, from_y, to_x, to_y, hold=1.0):
+        self.dragged = (from_x, from_y, to_x, to_y)
+
+    def pinch(self, x, y, scale):
+        self.pinched = (x, y, scale)
+        return {"ok": True}
+
+    def type_text(self, text, clear=False):
+        self.typed = (text, clear)
 
     def sequence(self, steps, timeout=3.0):
         self.sequences.append(steps)
@@ -414,3 +424,33 @@ def test_a_crash_note_quotes_the_apps_last_errors_from_the_live_log(tmp_path, mo
     note = agent._closed_note("com.example.app", datetime.now(timezone.utc))
     assert "closed by itself" in note and "Its last errors:" in note and "database is locked" in note
     assert "launched" not in note
+
+
+def decision(tool, **args):
+    return Decision(tool=tool, input={"reason": "test", **args}, text="", usage=Usage(), stop_reason="tool_use")
+
+
+def test_double_tap_drag_pinch_and_replace_reach_the_device(tmp_path):
+    finish = decision("finish", success=True, summary="done")
+    steps = [
+        decision("tap_element", index=0, double=True),
+        decision("drag", from_index=0, to_index=-1, to_x=200, to_y=600),
+        decision("pinch", index=-1, scale=2),
+        decision("type_text", text="Lyon", press_enter=False, replace=True),
+        finish,
+    ]
+    agent, client, llm = make_agent(tmp_path, steps)
+    result = agent.run("Do it all")
+    assert result.status == "success", result.summary
+    assert client.taps == [(200, 125, "double")]
+    assert client.dragged == (200, 125, 200, 600)
+    assert client.pinched == (200, 400, 2.0)
+    assert client.typed == ("Lyon", True)
+
+
+def test_a_pinch_out_of_range_is_refused(tmp_path):
+    steps = [decision("pinch", index=-1, scale=50), decision("finish", success=False, summary="stop")]
+    agent, client, llm = make_agent(tmp_path, steps)
+    agent.run("Zoom a lot")
+    assert not hasattr(client, "pinched")
+    assert "scale must be between 0.1 and 10" in llm.prompts[-1]
