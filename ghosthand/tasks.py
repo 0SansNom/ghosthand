@@ -6,6 +6,8 @@ from .device import Device
 from .llm import Claude
 from .planning import Checkpoint
 
+MAX_STEPS = 100  # each step is a model call: a typo like 3000 must not run up the bill
+
 
 @dataclass
 class Task:
@@ -41,6 +43,8 @@ class TaskManager:
 
     def start(self, task: str, device: Device, max_steps: int = 30, model: str | None = None,
               mode: str = "fast") -> Task:
+        if not 1 <= max_steps <= MAX_STEPS:
+            raise ValueError(f"the step limit must be between 1 and {MAX_STEPS}, not {max_steps}")
         llm = Claude(model) if model else Claude()
         entry = Task(run_id=new_run_id(), task=task, device=device.target.name, udid=device.target.udid, mode=mode)
 

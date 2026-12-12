@@ -11,6 +11,7 @@
 		1B06A3CB54A2468EC5969AD7 /* HostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7870B52C4161197DFC19A3C /* HostApp.swift */; };
 		2C5CA4CFFF0CC56A22C86AA2 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17669F95911CFD1286EFB37B /* RunnerTests.swift */; };
 		5995401A159B791F004678FA /* Snapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D25C701A24BECCB9A30B0F2 /* Snapshot.swift */; };
+		D89F5DCD0F47779AE17D7464 /* HTTPRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BBBFD9470521CBDF631A2C7 /* HTTPRequestTests.swift */; };
 		E8E4EFC402258F9574D73CC9 /* Router.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5155ABED92F668C8A5AD6137 /* Router.swift */; };
 /* End PBXBuildFile section */
 
@@ -25,6 +26,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0BBBFD9470521CBDF631A2C7 /* HTTPRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPRequestTests.swift; sourceTree = "<group>"; };
 		17669F95911CFD1286EFB37B /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		5155ABED92F668C8A5AD6137 /* Router.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Router.swift; sourceTree = "<group>"; };
 		9B7E8E5DB9D3069DD6367DFA /* HTTPServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPServer.swift; sourceTree = "<group>"; };
@@ -38,6 +40,7 @@
 		5F258EB32B2CF2C333226120 /* UITests */ = {
 			isa = PBXGroup;
 			children = (
+				0BBBFD9470521CBDF631A2C7 /* HTTPRequestTests.swift */,
 				9B7E8E5DB9D3069DD6367DFA /* HTTPServer.swift */,
 				5155ABED92F668C8A5AD6137 /* Router.swift */,
 				17669F95911CFD1286EFB37B /* RunnerTests.swift */,
@@ -153,6 +156,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D89F5DCD0F47779AE17D7464 /* HTTPRequestTests.swift in Sources */,
 				1885C60AE6C441CDD4DAD1EE /* HTTPServer.swift in Sources */,
 				E8E4EFC402258F9574D73CC9 /* Router.swift in Sources */,
 				2C5CA4CFFF0CC56A22C86AA2 /* RunnerTests.swift in Sources */,

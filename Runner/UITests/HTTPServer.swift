@@ -15,45 +15,64 @@ struct HTTPRequest {
         }
         return object
     }
+}
 
-    /// Returns a complete request, or nil if `buffer` doesn't hold one yet.
-    static func parse(_ buffer: Data) -> HTTPRequest? {
-        let separator = Data("\r\n\r\n".utf8)
-        guard let headerEnd = buffer.range(of: separator),
-              let head = String(data: buffer[..<headerEnd.lowerBound], encoding: .utf8)
-        else { return nil }
+/// What the bytes a connection has sent so far amount to.
+enum Incoming {
+    case incomplete               // wait for more bytes
+    case refused(HTTPResponse)    // answer this, then close
+    case request(HTTPRequest)
+}
 
+extension HTTPRequest {
+    static let maxHead = 64 * 1024
+    static let maxBody = 1 << 20
+
+    /// The request in `buffer` once it is whole. Nothing a caller sends is trusted: sizes are checked
+    /// before they are used, and the token as soon as the headers are in, so a caller without it is
+    /// turned away before its body is read.
+    static func read(_ buffer: Data, token: String) -> Incoming {
+        guard let headerEnd = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+            return buffer.count > maxHead ? .refused(.error("headers too large", status: 431)) : .incomplete
+        }
+        guard headerEnd.lowerBound - buffer.startIndex <= maxHead else {
+            return .refused(.error("headers too large", status: 431))
+        }
+        guard let head = String(data: buffer[..<headerEnd.lowerBound], encoding: .utf8) else {
+            return .refused(.error("headers must be UTF-8", status: 400))
+        }
         let lines = head.components(separatedBy: "\r\n")
         let parts = lines[0].split(separator: " ")
-        guard parts.count >= 2 else { return nil }
+        guard parts.count >= 2 else { return .refused(.error("bad request line", status: 400)) }
 
-        var contentLength = 0
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
             let pair = line.split(separator: ":", maxSplits: 1)
             guard pair.count == 2 else { continue }
-            let name = pair[0].lowercased()
-            let value = pair[1].trimmingCharacters(in: .whitespaces)
-            headers[name] = value
-            if name == "content-length" {
-                contentLength = Int(value) ?? 0
-            }
+            headers[pair[0].lowercased()] = pair[1].trimmingCharacters(in: .whitespaces)
         }
+        guard headers["authorization"] == "Bearer \(token)" else {
+            return .refused(.error("unauthorized", status: 401))
+        }
+        guard let contentLength = Int(headers["content-length"] ?? "0"), contentLength >= 0 else {
+            return .refused(.error("bad Content-Length", status: 400))
+        }
+        guard contentLength <= maxBody else { return .refused(.error("body too large", status: 413)) }
         let bodyStart = headerEnd.upperBound
-        guard buffer.count - bodyStart >= contentLength else { return nil }
+        guard buffer.endIndex - bodyStart >= contentLength else { return .incomplete }
 
         let components = URLComponents(string: String(parts[1]))
         var query: [String: String] = [:]
         for item in components?.queryItems ?? [] {
             query[item.name] = item.value ?? ""
         }
-        return HTTPRequest(
+        return .request(HTTPRequest(
             method: String(parts[0]),
             path: components?.path ?? String(parts[1]),
             query: query,
             headers: headers,
             body: buffer.subdata(in: bodyStart..<(bodyStart + contentLength))
-        )
+        ))
     }
 }
 
@@ -73,11 +92,17 @@ struct HTTPResponse {
 
     func serialized() -> Data {
         let reason = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found",
+                      413: "Payload Too Large", 431: "Request Header Fields Too Large",
                       500: "Internal Server Error"][status] ?? "Error"
         var data = Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
         data.append(body)
         return data
     }
+}
+
+/// Set once a connection has been answered. Only touched on the server's queue.
+private final class Answered {
+    var value = false
 }
 
 /// Minimal HTTP/1.1 server: one request per connection, handled on the main queue.
@@ -90,6 +115,8 @@ final class HTTPServer {
     private let token: String
     private let loopbackOnly: Bool
     private let handler: (HTTPRequest) -> HTTPResponse
+    /// A connection that has not sent a whole request by then is closed, so it cannot hold the runner.
+    static let requestSeconds = 10.0
 
     init(port: UInt16, token: String, loopbackOnly: Bool, handler: @escaping (HTTPRequest) -> HTTPResponse) throws {
         if token.isEmpty { throw RunnerError.badRequest("missing runner token") }
@@ -112,8 +139,12 @@ final class HTTPServer {
                 connection.cancel()
                 return
             }
+            let answered = Answered()
             connection.start(queue: self.queue)
-            self.receive(on: connection, buffer: Data())
+            self.queue.asyncAfter(deadline: .now() + Self.requestSeconds) {
+                if !answered.value { connection.cancel() }
+            }
+            self.receive(on: connection, buffer: Data(), answered: answered)
         }
         listener.start(queue: queue)
     }
@@ -131,27 +162,34 @@ final class HTTPServer {
         }
     }
 
-    private func receive(on connection: NWConnection, buffer: Data) {
+    private func receive(on connection: NWConnection, buffer: Data, answered: Answered) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             var buffer = buffer
             if let data { buffer.append(data) }
 
-            if let request = HTTPRequest.parse(buffer) {
+            switch HTTPRequest.read(buffer, token: self.token) {
+            case .request(let request):
+                answered.value = true
                 var response = HTTPResponse.error("no response", status: 500)
-                if request.headers["authorization"] != "Bearer \(self.token)" {
-                    response = HTTPResponse.error("unauthorized", status: 401)
-                } else {
-                    DispatchQueue.main.sync { response = self.handler(request) }
-                }
-                connection.send(content: response.serialized(), completion: .contentProcessed { _ in
+                DispatchQueue.main.sync { response = self.handler(request) }
+                Self.reply(response, on: connection)
+            case .refused(let response):
+                answered.value = true
+                Self.reply(response, on: connection)
+            case .incomplete:
+                if isComplete || error != nil {
                     connection.cancel()
-                })
-            } else if isComplete || error != nil {
-                connection.cancel()
-            } else {
-                self.receive(on: connection, buffer: buffer)
+                } else {
+                    self.receive(on: connection, buffer: buffer, answered: answered)
+                }
             }
         }
+    }
+
+    private static func reply(_ response: HTTPResponse, on connection: NWConnection) {
+        connection.send(content: response.serialized(), completion: .contentProcessed { _ in
+            connection.cancel()
+        })
     }
 }

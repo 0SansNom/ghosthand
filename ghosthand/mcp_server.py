@@ -463,7 +463,7 @@ def ios_run_task(task: str, max_steps: int = 30, wait_seconds: float = 0,
 
     Args:
         task: What to do, in plain language, e.g. "Turn on dark mode in Settings".
-        max_steps: Step budget before giving up.
+        max_steps: Step budget before giving up, 1 to 100.
         wait_seconds: Block up to this long for the result (0 returns immediately).
         mode: "fast" acts directly; "reliable" plans checkpoints and has each one verified (slower, surer).
         device: Simulator name or UDID.
@@ -471,7 +471,7 @@ def ios_run_task(task: str, max_steps: int = 30, wait_seconds: float = 0,
     dev = _device(device)
     try:
         entry = _tasks.start(task, dev, max_steps=max_steps, mode=mode)
-    except (RuntimeError, GhosthandError) as error:
+    except (RuntimeError, ValueError, GhosthandError) as error:
         raise ToolError(str(error)) from error
     if wait_seconds > 0 and entry.thread:
         entry.thread.join(timeout=min(wait_seconds, 600))
