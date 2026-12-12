@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote
 
 from .errors import GhosthandError
 
@@ -69,10 +70,17 @@ def list_devices() -> list[PhysicalDevice]:
 def list_apps(udid: str) -> dict[str, dict]:
     result = _devicectl_json("device", "info", "apps", "--device", udid, "--include-all-apps")
     return {
-        app["bundleIdentifier"]: {"CFBundleDisplayName": app.get("name", "")}
+        # The executable is almost always named like the bundle folder (…/MobileSafari.app/MobileSafari).
+        app["bundleIdentifier"]: {"CFBundleDisplayName": app.get("name", ""),
+                                  "CFBundleExecutable": _bundle_stem(app.get("url", ""))}
         for app in result.get("apps", [])
         if not app.get("hidden") and not app.get("appClip")
     }
+
+
+def _bundle_stem(url: str) -> str:
+    name = url.rstrip("/").rsplit("/", 1)[-1]
+    return unquote(name[:-4]) if name.endswith(".app") else ""
 
 
 def tunnel_host(udid: str) -> str:

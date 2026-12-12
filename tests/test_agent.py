@@ -395,3 +395,22 @@ def test_a_tap_sequence_uses_where_elements_are_now(tmp_path, monkeypatch):
     agent.run("Open Wi-Fi")
     assert client.sequences[0][1] == {"label": "Wi-Fi"}
     assert len(reads) == 3  # observe, the sequence's fresh read, observe
+
+
+def test_a_crash_note_quotes_the_apps_last_errors_from_the_live_log(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from ghosthand.device_logs import LiveLine
+    agent, _, _ = make_agent(tmp_path, [])
+    monkeypatch.setattr("ghosthand.agent.CRASH_REPORT_WAIT", 0)
+    monkeypatch.setattr("ghosthand.agent.list_apps", lambda target: {"com.example.app": {"CFBundleExecutable": "MyApp"}})
+
+    class Log:
+        def lines(self, since=None, matches=None):
+            found = [LiveLine(datetime(2026, 12, 12, 12, 0), "MyApp", 7, "Fault", "", "database is locked"),
+                     LiveLine(datetime(2026, 12, 12, 12, 0), "MyApp", 7, "Notice", "", "launched")]
+            return [line for line in found if matches(line)]
+    agent._logs = Log()
+    note = agent._closed_note("com.example.app", datetime.now(timezone.utc))
+    assert "closed by itself" in note and "Its last errors:" in note and "database is locked" in note
+    assert "launched" not in note

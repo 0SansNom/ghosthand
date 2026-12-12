@@ -166,10 +166,48 @@ def tap(
 
 
 @app.command()
+def logs(
+    app_id: Annotated[Optional[str], typer.Option("--app", help="Only this app's lines (bundle id).")] = None,
+    process: Annotated[Optional[str], typer.Option(help="Only this process's lines, by name.")] = None,
+    errors: Annotated[bool, typer.Option("--errors", help="Only errors and faults.")] = False,
+    seconds: Annotated[Optional[float], typer.Option(help="Stop after this long. Default: until Ctrl-C.")] = None,
+    device: DeviceOption = None,
+) -> None:
+    """Follow the device's live log, an iPhone's too (no root, nothing installed on it)."""
+    import time
+
+    from . import device_logs
+    target = _guard(lambda: resolve_target(device))
+    name = process
+    if app_id:
+        name = _guard(lambda: list_apps(target)).get(app_id, {}).get("CFBundleExecutable")
+        if not name:
+            _fail(f"{app_id} is not installed on {target.name}")
+    keep = device_logs.matcher(name, errors)
+    capture = _guard(lambda: device_logs.Capture(target).start())
+    typer.echo(f"Following {target.name}'s log" + (f" for {name}" if name else "") + " (Ctrl-C to stop)…", err=True)
+    shown = 0
+    end = time.monotonic() + seconds if seconds else None
+    try:
+        while capture.running and (end is None or time.monotonic() < end):
+            time.sleep(0.3)
+            lines, shown = capture.new_lines(shown)
+            for line in lines:
+                if keep(line):
+                    typer.echo(line.describe(chars=2000))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        capture.stop()
+    if capture.error:
+        _fail(capture.error)
+
+
+@app.command()
 def diagnose(
     since: Annotated[float, typer.Option(help="Minutes to look back.")] = 10,
     app_id: Annotated[Optional[str], typer.Option("--app", help="Only this bundle id; also shows its error logs "
-                                                               "(simulator only).")] = None,
+                                                               "(on an iPhone: see `ghosthand logs`).")] = None,
     device: DeviceOption = None,
 ) -> None:
     """Crash reports, and an app's error logs, from the last minutes."""

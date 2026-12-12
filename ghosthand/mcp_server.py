@@ -197,8 +197,8 @@ def ios_diagnose(since_minutes: float = 10, bundle_id: str | None = None, device
 
     Args:
         since_minutes: How far back to look.
-        bundle_id: Only this app's crashes, plus its error logs (simulator only: iOS lets only root read
-            an iPhone's logs).
+        bundle_id: Only this app's crashes, plus its error logs. On an iPhone the log is live only: its
+            errors come from an ios_logs capture started before the problem.
         device: Simulator name or UDID.
     """
     from datetime import datetime, timedelta, timezone
@@ -207,6 +207,42 @@ def ios_diagnose(since_minutes: float = 10, bundle_id: str | None = None, device
     target = _call(lambda: resolve_target(device))  # no runner needed: reports and logs live outside the app
     start = datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
     return _call(lambda: diagnostics.report(target, start, bundle_id))
+
+
+@server.tool(structured_output=False)
+def ios_logs(action: Literal["start", "read", "stop"], bundle_id: str | None = None, process: str | None = None,
+             errors_only: bool = False, limit: int = 60, device: str | None = None) -> str:
+    """The device's live log (an iPhone's too, without root). Logs are live only: start a capture, make the
+    behavior happen (tap, launch…), then read it. Each message is shown once with its count, newest last.
+
+    Args:
+        action: start (keeps reading in the background), read (what came since the start), stop (read, then end).
+        bundle_id: Only this app's lines (its executable's).
+        process: Only this process's lines, by name (e.g. "SpringBoard"), when bundle_id does not fit.
+        errors_only: Only errors and faults.
+        limit: At most this many distinct messages, the most recent.
+        device: Simulator name or UDID.
+    """
+    from . import device_logs
+    target = _call(lambda: resolve_target(device))
+    if action == "start":
+        capture = _call(lambda: device_logs.start_capture(target))
+        return f"Reading {target.name}'s log since {capture.started:%H:%M:%S}. Act now, then read it."
+    capture = device_logs.running_capture(target.udid)
+    if capture is None:
+        raise ToolError(f"no log capture on {target.name}: start one with action=start, then make it happen")
+    name = process
+    if bundle_id:
+        name = _call(lambda: list_apps(target)).get(bundle_id, {}).get("CFBundleExecutable")
+        if not name:
+            raise ToolError(f"{bundle_id} is not installed on {target.name}")
+    lines = capture.lines(matches=device_logs.matcher(name, errors_only))
+    if action == "stop":
+        device_logs.stop_capture(target.udid)
+    shown = device_logs.describe(lines, max(1, min(limit, 500)))
+    what = f"{len(lines)} lines" + (f" of {name}" if name else "") + (" (errors and faults)" if errors_only else "")
+    head = f"{what} since {capture.started:%H:%M:%S}" + (f"; the capture stopped: {capture.error}" if capture.error else "")
+    return "\n".join([head + (f", {len(shown)} distinct shown:" if shown else "")] + shown)
 
 
 class SequenceStep(BaseModel):

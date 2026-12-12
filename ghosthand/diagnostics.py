@@ -198,8 +198,7 @@ def error_logs(target: Target, since: datetime, bundle_id: str) -> list[LogLine]
     """The app's errors and faults in the unified log since `since`: each message once, with its count. At
     most 40: the app's own (its subsystem starts with its bundle id) first, then the most recent others."""
     if target.kind != "simulator":
-        raise DiagnosticsError("iOS lets only root read an iPhone's logs (`sudo log collect --device`); "
-                               "error logs are available on a simulator")
+        return _iphone_error_logs(target, since, bundle_id)
     executable = simctl.list_apps(target.udid).get(bundle_id, {}).get("CFBundleExecutable")
     if not executable:
         raise DiagnosticsError(f"{bundle_id} is not installed on {target.name}")
@@ -211,6 +210,23 @@ def error_logs(target: Target, since: datetime, bundle_id: str) -> list[LogLine]
     if result.returncode != 0:
         raise DiagnosticsError(f"log show failed: {result.stderr.strip()}")
     return fold_logs(result.stdout.splitlines(), bundle_id)
+
+
+def _iphone_error_logs(target: Target, since: datetime, bundle_id: str) -> list[LogLine]:
+    """An iPhone keeps no log history a user can read: its errors come from a live capture running in this
+    process (ios_logs start), from the moment it started."""
+    from . import device_logs
+    capture = device_logs.running_capture(target.udid)
+    if capture is None:
+        raise DiagnosticsError("an iPhone's log can only be read live: start a capture (ios_logs action=start, or "
+                               "`ghosthand logs --app ID` in a terminal), make the problem happen, then look again")
+    executable = list_apps(target).get(bundle_id, {}).get("CFBundleExecutable")
+    if not executable:
+        raise DiagnosticsError(f"{bundle_id} is not installed on {target.name}")
+    local_since = since.astimezone().replace(tzinfo=None)
+    lines = capture.lines(since=local_since, matches=device_logs.matcher(executable, errors_only=True))
+    return [LogLine(line.time.astimezone(), line.level, line.source, line.message, count)
+            for line, count in device_logs.fold(lines, MAX_LOG_LINES)]
 
 
 def fold_logs(lines: list[str], bundle_id: str = "") -> list[LogLine]:

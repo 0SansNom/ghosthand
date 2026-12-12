@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from . import diagnostics, observe
+from . import device_logs, diagnostics, observe
 from .device import LOCKED_MESSAGE, Device, DeviceError
 from .errors import GhosthandError
 from .llm import Decision, DecisionMaker, Usage
@@ -186,6 +186,11 @@ def new_run_id() -> str:
     return f"{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
 
 
+# A run reads the device's live log, so a crash note can quote the app's last errors. Tests turn it off.
+READ_LIVE_LOGS = True
+ERRORS_IN_CRASH_NOTE = 3
+
+
 class Agent:
     def __init__(self, device: Device, llm: DecisionMaker, max_steps: int = 30,
                  traces_dir: Path = TRACES_DIR, on_step: Callable[[Step], None] | None = None,
@@ -215,11 +220,14 @@ class Agent:
                 "max_steps": self.max_steps}
         trace.write_run({**meta, "status": "running"})
 
+        self._logs = self._start_logs()
         try:
             self._loop(task, trace, result)
         except GhosthandError as error:
             result.status, result.summary = "error", str(error)
         finally:
+            if self._logs:
+                self._logs.stop()
             result.seconds = round(time.monotonic() - started, 1)
             result.crashes = self._crashes(started_at)
             trace.write_run({**meta, "status": result.status, "summary": result.summary, "plan": result.plan,
@@ -227,6 +235,31 @@ class Agent:
                              "steps": len(result.steps), "seconds": result.seconds, "usage": asdict(result.usage),
                              "finished_at": datetime.now().isoformat(timespec="seconds")})
         return result
+
+    def _start_logs(self) -> "device_logs.Capture | None":
+        """The device's live log for this run; a bonus, so a device that will not stream it does not stop the run."""
+        if not READ_LIVE_LOGS:
+            return None
+        try:
+            return device_logs.Capture(self.device.target).start(timeout=5)
+        except Exception:
+            return None
+
+    def _app_errors(self, bundle_id: str) -> str:
+        """The app's last error and fault lines in this run's log, for a crash note."""
+        capture = getattr(self, "_logs", None)
+        if capture is None:
+            return ""
+        try:
+            executable = list_apps(self.device.target).get(bundle_id, {}).get("CFBundleExecutable")
+        except GhosthandError:
+            return ""
+        if not executable:
+            return ""
+        lines = capture.lines(matches=device_logs.matcher(executable, errors_only=True))
+        if not lines:
+            return ""
+        return " Its last errors: " + " | ".join(device_logs.describe(lines, ERRORS_IN_CRASH_NOTE))
 
     def _crashes(self, since: datetime) -> list[str]:
         """Crash reports written since the run began. A crash in the last second or two may not be written yet."""
@@ -246,12 +279,13 @@ class Agent:
             if found or time.monotonic() >= deadline or self.cancel.is_set():
                 break
             time.sleep(0.5)
+        errors = self._app_errors(bundle_id)
         if not found:
-            return f"{bundle_id} closed by itself (no crash report); the home screen is showing"
+            return f"{bundle_id} closed by itself (no crash report); the home screen is showing.{errors}"
         crash = found[-1]
         where = f" in {crash.culprit}" if crash.culprit else ""
         return (f"{bundle_id} CRASHED: {crash.reason}{where}. Relaunching may crash again; if it does, finish "
-                "and report the crash")
+                f"and report the crash.{errors}")
 
     def _loop(self, task: str, trace: Trace, result: RunResult) -> None:
         reliable = self.mode == "reliable"
