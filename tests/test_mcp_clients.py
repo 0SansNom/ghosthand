@@ -16,7 +16,7 @@ def home(tmp_path, monkeypatch):
 
 
 def test_json_clients_keep_everything_else_and_back_up(home):
-    cursor = mcp_clients.client("cursor")
+    cursor = mcp_clients.client("grok-build")
     path = home / ".cursor" / "mcp.json"
     path.parent.mkdir()
     path.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "keep": 1}))
@@ -65,7 +65,7 @@ def test_codex_table_is_added_updated_in_place_and_removed(home):
 
 
 def test_unknown_client_names_the_known_ones():
-    with pytest.raises(ClientError, match="cursor, vscode"):
+    with pytest.raises(ClientError, match="grok-build, vscode"):
         mcp_clients.client("emacs")
 
 

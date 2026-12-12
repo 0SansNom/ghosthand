@@ -576,7 +576,7 @@ def mcp_serve() -> None:
 
 
 ClientsArgument = Annotated[Optional[list[str]], typer.Argument(
-    help="Clients: claude-code, claude-desktop, cursor, vscode, windsurf, antigravity, codex.", show_default=False)]
+    help="Clients: claude-code, claude-desktop, grok-build (or cursor), vscode, windsurf, antigravity, codex.", show_default=False)]
 ScopeOption = Annotated[str, typer.Option(help="Claude Code only: user (all projects), project (.mcp.json) or local.")]
 
 

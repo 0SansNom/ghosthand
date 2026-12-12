@@ -58,9 +58,10 @@ CLIENTS = [
            "claude-cli", "Start a new Claude Code session."),
     Client("claude-desktop", "Claude Desktop", lambda: _support("Claude", "claude_desktop_config.json"),
            lambda: _support("Claude").is_dir(), "mcpServers", "Quit and reopen Claude."),
-    Client("cursor", "Cursor", lambda: _home() / ".cursor" / "mcp.json",
+    # Cursor's app is now named Grok Build; it still keeps its servers in ~/.cursor/mcp.json.
+    Client("grok-build", "Grok Build", lambda: _home() / ".cursor" / "mcp.json",
            lambda: (_home() / ".cursor").is_dir() or _support("Cursor").is_dir(), "mcpServers",
-           "Cursor picks it up in Settings > MCP; turn it on there if it is off."),
+           "Grok Build loads it for new agent sessions (Settings > MCP lists it)."),
     Client("vscode", "VS Code", lambda: _support("Code", "User", "mcp.json"),
            lambda: _support("Code", "User").is_dir(), "vscode", "Run “MCP: List Servers” and start ghosthand."),
     Client("windsurf", "Windsurf", lambda: _home() / ".codeium" / "windsurf" / "mcp_config.json",
@@ -74,11 +75,12 @@ CLIENTS = [
            "Start a new Codex session."),
 ]
 BY_KEY = {client.key: client for client in CLIENTS}
+ALIASES = {"cursor": "grok-build"}  # its former name
 
 
 def client(key: str) -> Client:
     try:
-        return BY_KEY[key]
+        return BY_KEY[ALIASES.get(key, key)]
     except KeyError:
         raise ClientError(f"unknown client {key!r}; one of: {', '.join(BY_KEY)}") from None
 
