@@ -46,3 +46,17 @@ def test_recording_is_refused_on_an_iphone_and_needs_a_video_name(tmp_path, monk
         recording.start(sim, tmp_path / "out.gif")
     with pytest.raises(RecordingError, match="not being recorded"):
         recording.stop(sim)
+
+
+def test_a_recording_that_does_not_stop_is_still_followed(tmp_path, monkeypatch):
+    monkeypatch.setattr(recording, "RECORDINGS_DIR", tmp_path)
+    sim = Simulator("SIM-1", "iPhone 17", "Booted", "iOS 27.2")
+    (tmp_path / "SIM-1.json").write_text('{"pid": 4242, "path": "/x.mp4", "started": 0}')
+    signals = []
+    monkeypatch.setattr(recording, "_alive", lambda pid: True)
+    monkeypatch.setattr(recording.os, "kill", lambda pid, sig: signals.append(sig))
+    monkeypatch.setattr(recording, "_wait_gone", lambda pid, seconds: False)
+    with pytest.raises(RecordingError, match="does not stop"):
+        recording.stop(sim)
+    assert recording.current("SIM-1") is not None  # a later stop can try again; start refuses a second one
+    assert len(signals) == 2  # SIGINT, then SIGTERM

@@ -13,7 +13,7 @@ import httpx
 
 from . import physical
 from .errors import GhosthandError
-from .targeting import pick_row
+from .targeting import pick_row, row_candidates
 from .paths import DERIVED_DATA, RUNNER_PROJECT, RUNNERS_DIR
 from .targets import Target, list_apps
 
@@ -98,9 +98,11 @@ class RunnerClient:
                 row = pick_row(str(value), answer["rows"])
             except ValueError as error:
                 raise RunnerError(str(error)) from error
-            answer = self._post("/adjust", x=float(x), y=float(y), value=row)
-            if answer.get("ok") is False:
-                raise RunnerError(f'the wheel did not take its own row "{row}"')
+            for candidate in row_candidates(row, answer["rows"]):  # a row with a comma arrives in pieces
+                answer = self._post("/adjust", x=float(x), y=float(y), value=candidate)
+                if answer.get("ok") is not False:
+                    return answer["value"]
+            raise RunnerError(f'the wheel did not take its own row "{row}"')
         return answer["value"]
 
     def swipe(self, from_x: float, from_y: float, to_x: float, to_y: float, duration: float = 0.3) -> None:

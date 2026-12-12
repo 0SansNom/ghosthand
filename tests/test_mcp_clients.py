@@ -89,3 +89,54 @@ def test_antigravity_app_alone_gets_the_file_agy_would_write(home, monkeypatch):
     assert mcp_clients.status(agy, COMMAND) == "set up"
     assert '"mcpServers"' in mcp_clients.manual(agy, COMMAND)
     assert mcp_clients.remove(agy) and json.loads(agy.path().read_text()) == {"mcpServers": {}}
+
+
+def test_a_private_settings_file_stays_private(home):
+    path = home / ".codex" / "config.toml"
+    path.parent.mkdir()
+    path.write_text('model = "x"\n')
+    path.chmod(0o600)
+    mcp_clients.add(mcp_clients.client("codex"), COMMAND)
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_claude_code_reads_the_scope_being_set_up(home, monkeypatch):
+    project = home / "app"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    entry = {"command": COMMAND[0], "args": COMMAND[1:]}
+    (project / ".mcp.json").write_text(json.dumps({"mcpServers": {"ghosthand": entry}}))
+    (home / ".claude.json").write_text(json.dumps({"projects": {str(project): {"mcpServers": {"ghosthand": entry}}}}))
+    claude = mcp_clients.client("claude-code")
+    assert mcp_clients.status(claude, COMMAND, "project") == "set up"
+    assert mcp_clients.status(claude, COMMAND, "local") == "set up"
+    assert mcp_clients.status(claude, COMMAND, "user") == "not set up"
+    assert mcp_clients.add(claude, COMMAND, "project") == "already set up"  # no `claude mcp add` that would fail
+
+
+def test_codex_sub_tables_go_with_the_entry_and_stay_on_update(home):
+    path = home / ".codex" / "config.toml"
+    path.parent.mkdir()
+    path.write_text('[mcp_servers.ghosthand]\ncommand = "old"\nargs = []\n\n[mcp_servers.ghosthand.env]\nTOKEN = "t"\n\n'
+                    '[mcp_servers.other]\ncommand = "echo"\n')
+    codex = mcp_clients.client("codex")
+    assert mcp_clients.add(codex, COMMAND) == "updated"
+    data = tomllib.loads(path.read_text())
+    assert data["mcp_servers"]["ghosthand"]["command"] == COMMAND[0]
+    assert data["mcp_servers"]["ghosthand"]["env"] == {"TOKEN": "t"}  # the person's settings stay
+    assert mcp_clients.remove(codex)
+    data = tomllib.loads(path.read_text())
+    assert "ghosthand" not in data["mcp_servers"] and data["mcp_servers"]["other"]["command"] == "echo"
+
+
+def test_codex_inline_entry_is_refused_not_crashed(home):
+    path = home / ".codex" / "config.toml"
+    path.parent.mkdir()
+    original = '[mcp_servers]\nghosthand = { command = "old", args = [] }\n'
+    path.write_text(original)
+    codex = mcp_clients.client("codex")
+    with pytest.raises(ClientError, match="does not edit"):
+        mcp_clients.add(codex, COMMAND)
+    with pytest.raises(ClientError, match="does not edit"):
+        mcp_clients.remove(codex)
+    assert path.read_text() == original

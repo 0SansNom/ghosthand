@@ -10,6 +10,7 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -17,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import GhosthandError
+from .paths import STATE_DIR
 from .targets import Target, list_apps
 
 
@@ -31,6 +33,7 @@ class AppBundle:
     platforms: tuple[str, ...]  # CFBundleSupportedPlatforms: "iPhoneSimulator", "iPhoneOS"
 
 
+RESET_KEPT_DIR = STATE_DIR / "reset-kept"
 PLATFORM = {"simulator": "iPhoneSimulator", "device": "iPhoneOS"}
 PLACE = {"simulator": "a simulator", "device": "an iPhone"}
 
@@ -164,5 +167,13 @@ def reset(target: Target, bundle_id: str) -> str:
         shutil.copytree(container.stdout.strip(), copy, symlinks=True)
         subprocess.run(["xcrun", "simctl", "terminate", target.udid, bundle_id], capture_output=True)
         _run(["xcrun", "simctl", "uninstall", target.udid, bundle_id], f"removing {name}")
-        _run(["xcrun", "simctl", "install", target.udid, str(copy)], f"reinstalling {name}")
+        try:
+            _run(["xcrun", "simctl", "install", target.udid, str(copy)], f"reinstalling {name}")
+        except AppError as error:
+            # The app is gone from the simulator: keep its only copy where the person can install it again.
+            kept = RESET_KEPT_DIR / f"{bundle_id}-{time.strftime('%Y%m%d-%H%M%S')}" / copy.name
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(copy), kept)
+            raise AppError(f"{error}. {name} was removed; its build is kept at {kept}: "
+                           f"`ghosthand install {kept}` puts it back") from error
     return name

@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tomllib
 from collections.abc import Callable
@@ -117,7 +118,39 @@ def _codex_block(command: list[str]) -> str:
             f"args = {json.dumps(command[1:], ensure_ascii=False)}\n")
 
 
-_CODEX_TABLE = re.compile(rf"^\[mcp_servers\.{NAME}\]\n(?:(?!\[).*\n?)*", re.MULTILINE)
+_TABLE_HEADER = re.compile(r"^\s*\[\[?([^\[\]]+)\]\]?\s*(?:#.*)?$")
+ENTRY = f"mcp_servers.{NAME}"
+
+
+def _codex_tables(text: str) -> list[tuple[str | None, list[str]]]:
+    """The file cut into tables: (its key, its lines), the lines before the first table under None."""
+    tables: list[tuple[str | None, list[str]]] = [(None, [])]
+    for line in text.splitlines(keepends=True):
+        header = _TABLE_HEADER.match(line)
+        if header:
+            tables.append((header.group(1).replace(" ", "").replace("\t", ""), [line]))
+        else:
+            tables[-1][1].append(line)
+    return tables
+
+
+def _blank_tail(lines: list[str]) -> str:
+    """The blank lines that end a table, kept so the next table stays apart."""
+    tail = []
+    for line in reversed(lines):
+        if line.strip():
+            break
+        tail.append(line)
+    return "".join(tail)
+
+
+def _codex_checked(path: Path, text: str, command: list[str]) -> str:
+    try:
+        tomllib.loads(text)  # never write a file the client could not read
+    except tomllib.TOMLDecodeError:
+        raise ClientError(f"{path} sets up ghosthand in a form Ghosthand does not edit (an inline table or dotted "
+                          f"keys), so it is left alone. Change it by hand:\n{manual(BY_KEY["codex"], command)}") from None
+    return text
 
 
 def _read_toml(path: Path) -> tuple[str, dict]:
@@ -129,21 +162,27 @@ def _read_toml(path: Path) -> tuple[str, dict]:
 
 
 def _write(path: Path, text: str) -> None:
-    """Keep the previous file as .bak, then replace it in one step (no half-written config)."""
+    """Keep the previous file as .bak, then replace it in one step (no half-written config). The new file keeps
+    the old one's permissions: a private settings file (Codex's is 0600) may hold other servers' secrets."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = None
     if path.exists():
+        mode = stat.S_IMODE(path.stat().st_mode)
         shutil.copy2(path, path.with_name(path.name + ".bak"))
     temporary = path.with_name(path.name + ".ghosthand-tmp")
     temporary.write_text(text)
+    if mode is not None:
+        os.chmod(temporary, mode)
     os.replace(temporary, path)
 
 
 # --- status, add, remove ---------------------------------------------------------------------------------
 
-def status(c: Client, command: list[str]) -> str:
-    """'set up', 'outdated' (another command), 'not set up', or 'unreadable: …'."""
+def status(c: Client, command: list[str], scope: str = "user") -> str:
+    """'set up', 'outdated' (another command), 'disabled', 'not set up', or 'unreadable: …'. `scope` is
+    Claude Code's: user, project or local."""
     try:
-        current = _current(c)
+        current = _current(c, scope)
     except ClientError as error:
         return f"unreadable: {error}"
     if current is None:
@@ -154,10 +193,26 @@ def status(c: Client, command: list[str]) -> str:
     return "set up" if same else "outdated"
 
 
-def _current(c: Client) -> dict | None:
+CLAUDE_SCOPES = ("user", "project", "local")
+
+
+def _claude_servers(scope: str) -> dict:
+    """Claude Code's servers of one scope. Read, not `claude mcp get`: its output joins the arguments with
+    spaces, ambiguous for paths with spaces. user: ~/.claude.json; local: the same file, under this folder's
+    project; project: .mcp.json in this folder."""
+    if scope not in CLAUDE_SCOPES:
+        raise ClientError(f"unknown scope {scope!r}; one of: {', '.join(CLAUDE_SCOPES)}")
+    if scope == "project":
+        return _read_json(Path.cwd() / ".mcp.json").get("mcpServers", {})
+    config = _read_json(_home() / ".claude.json")
+    if scope == "local":
+        return config.get("projects", {}).get(str(Path.cwd()), {}).get("mcpServers", {})
+    return config.get("mcpServers", {})
+
+
+def _current(c: Client, scope: str = "user") -> dict | None:
     if c.style == "claude-cli":
-        # Read, not `claude mcp get`: its output joins the arguments with spaces, ambiguous for paths with spaces.
-        return _read_json(_home() / ".claude.json").get("mcpServers", {}).get(NAME)
+        return _claude_servers(scope).get(NAME)
     path = c.path()
     if c.style == "codex":
         return _read_toml(path)[1].get("mcp_servers", {}).get(NAME)
@@ -168,7 +223,7 @@ def _current(c: Client) -> dict | None:
 
 def add(c: Client, command: list[str], scope: str = "user") -> str:
     """Set the entry up, or update it. Returns what was done."""
-    state = status(c, command)
+    state = status(c, command, scope)
     if state.startswith("unreadable"):
         raise ClientError(f"{state[len('unreadable: '):]}. Add this by hand:\n{manual(c, command)}")
     if state == "set up":
@@ -190,12 +245,18 @@ def add(c: Client, command: list[str], scope: str = "user") -> str:
             raise ClientError((result.stderr or result.stdout).strip())
     elif c.style == "codex":
         path = c.path()
-        text, _ = _read_toml(path)
+        text, data = _read_toml(path)
         block = _codex_block(command)
-        text = _CODEX_TABLE.sub(lambda m: block + "\n" * m.group(0).endswith("\n\n"), text, count=1) if _CODEX_TABLE.search(text) else \
-            (text.rstrip("\n") + "\n\n" if text.strip() else "") + block
-        tomllib.loads(text)  # never write a file the client could not read
-        _write(path, text)
+        tables = _codex_tables(text)
+        if any(key == ENTRY for key, _ in tables):
+            # Replace the entry's own table; its sub-tables (env, …) are the person's and stay.
+            text = "".join(block + _blank_tail(lines) if key == ENTRY else "".join(lines) for key, lines in tables)
+        elif NAME in data.get("mcp_servers", {}):
+            raise ClientError(f"{path} sets up ghosthand in a form Ghosthand does not edit (an inline table or "
+                              f"dotted keys), so it is left alone. Change it by hand:\n{manual(c, command)}")
+        else:
+            text = (text.rstrip("\n") + "\n\n" if text.strip() else "") + block
+        _write(path, _codex_checked(path, text, command))
     else:
         path = c.path()
         data = _read_json(path)
@@ -219,9 +280,18 @@ def remove(c: Client, scope: str = "user") -> bool:
         text, data = _read_toml(path)
         if NAME not in data.get("mcp_servers", {}):
             return False
-        text = re.sub(r"\n{3,}", "\n\n", _CODEX_TABLE.sub("", text, count=1)).strip("\n") + "\n"
-        tomllib.loads(text)
-        _write(path, text if text.strip() else "")
+        kept = "".join("".join(lines) for key, lines in _codex_tables(text)
+                       if key is None or (key != ENTRY and not key.startswith(ENTRY + ".")))
+        kept = re.sub(r"\n{3,}", "\n\n", kept).strip("\n")
+        kept = kept + "\n" if kept else ""
+        try:
+            left = tomllib.loads(kept).get("mcp_servers", {})
+        except tomllib.TOMLDecodeError:
+            left = {NAME: None}
+        if NAME in left:  # an inline table or dotted keys: not something to cut out safely
+            raise ClientError(f"{path} sets up ghosthand in a form Ghosthand does not edit (an inline table or "
+                              f"dotted keys), so it is left alone. Remove it by hand.")
+        _write(path, kept)
         return True
     data = _read_json(path)
     servers = data.get(_servers_key(c.style), {})
