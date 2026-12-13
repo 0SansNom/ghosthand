@@ -30,7 +30,7 @@ The runner starts on the first call. No API key is needed: Claude Code does the 
 | `ios_wait_for_text` | wait until a text shows, or leaves with `gone`: returns as soon as it happens |
 | `ios_drag` | press, hold, move and drop, between elements or points: reorder a list |
 | `ios_pinch` | zoom a map, photo or page in (scale above 1) or out |
-| `ios_type` | type into the focused field; `clear_first` erases what it holds |
+| `ios_type` | type into the focused field, or into the field at `index`, tapped first; `clear_first` erases what it holds |
 | `ios_press` | Home button |
 | `ios_launch` / `ios_terminate` | open / quit an app |
 | `ios_open_url` | URL or deep link |

@@ -14,7 +14,6 @@
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#works-with">Works with</a> ·
-  <a href="#benchmark">Benchmark</a> ·
   <a href="#documentation">Documentation</a>
 </p>
 
@@ -68,23 +67,6 @@ ghosthand tree && ghosthand tap -i 4           # by hand: what is on screen, the
 
 Then ask, for example: *"On my iPhone, open Settings and turn on dark mode."* The [list of actions](docs/mcp.md)
 covers taps, double taps, swipes, drags, pinches, typing, wheels and sliders, apps, rotation, location, screen recording, crashes and logs.
-
-## Benchmark
-
-Six everyday tasks on a simulator, each scored by reading the device's real state (settings, Contacts, Calendar,
-Safari), never by a model. Model `claude-opus-5-5`, effort `low`, one run per task:
-
-| Task | Result | Steps | Time |
-|---|:-:|:-:|:-:|
-| Turn on dark mode | ✓ | 4 | 17 s |
-| Set the largest text size | ✓ | 7 | 31 s |
-| Increase contrast | ✓ | 5 | 22 s |
-| Create a contact with a phone number | ✓ | 13 | 68 s |
-| Add an event tomorrow at 10:00 | ✓ | 10 | 44 s |
-| Open a page in Safari | ✓ | 3 | 13 s |
-
-One run per task shows it works, not how often: `ghosthand bench run --repeat 3` measures that.
-[How the benchmark works](docs/benchmark.md).
 
 ## Documentation
 

@@ -93,3 +93,17 @@ def test_a_text_that_never_shows_times_out():
     client = FakeClient(shown=[["Loading"]])
     with pytest.raises(DeviceError, match='"Done" did not show after 0.5 s'):
         device(client).wait_for_text("Done", timeout=0.5, interval=0.05)
+
+
+def test_settle_returns_once_two_reads_agree():
+    client = FakeClient(shown=[["Loading"], ["Page"], ["Page"], ["Other"]])
+    waited = device(client).settle(max_seconds=5)
+    assert client.reads == 3 and waited < 1  # moving, then still twice
+
+
+def test_settle_gives_up_on_a_screen_that_never_stops():
+    client = FakeClient()
+    count = iter(range(10**9))
+    client.tree = lambda bundle_id=None: {"type": "Application", "frame": frame(0, 0, 400, 800), "children": [
+        {"type": "StaticText", "label": f"frame {next(count)}", "frame": frame(0, 100, 400, 40)}]}  # a video
+    assert 0.2 <= device(client).settle(max_seconds=0.2) < 1

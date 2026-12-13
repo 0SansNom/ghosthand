@@ -12,6 +12,9 @@ DeviceError = TargetError
 SWIPE_FRACTION = 0.3
 AREA_SWIPE_FRACTION = 0.5  # of a list or panel: smaller than the screen, so a larger share of it
 MAX_WAIT = 30.0
+SETTLE_SECONDS = 0.6  # the longest an action waits for the screen to stop moving
+FOCUS_SECONDS = 2.0  # the longest a tapped field takes to get keyboard focus
+NO_FOCUS = "no text field has keyboard focus"  # the runner's answer to typing with no field focused
 
 LOCKED_MESSAGE = ("The iPhone is locked. Unlock it by hand (Face ID or passcode); to keep it unlocked, set "
                   "Settings > Display & Brightness > Auto-Lock to Never while automating.")
@@ -102,6 +105,39 @@ class Device:
         cx, cy = area["x"] + area["width"] / 2, area["y"] + area["height"] / 2
         dx, dy = sign_x * area["width"] * fraction, sign_y * area["height"] * fraction
         self.client.swipe(cx - dx / 2, cy - dy / 2, cx + dx / 2, cy + dy / 2)
+
+    def settle(self, max_seconds: float | None = None) -> float:
+        """Wait until the screen stops changing (two reads in a row alike), for at most `max_seconds`; returns the
+        seconds waited. XCUITest has often waited out the animations already, so this is usually two quick reads
+        where a fixed pause would wait its whole length."""
+        max_seconds = SETTLE_SECONDS if max_seconds is None else max_seconds
+        start = time.monotonic()
+        screen = self.client.screen()
+        previous = None
+        while True:
+            now = [(e.type, e.label, e.value, round(e.x), round(e.y), round(e.width), round(e.height))
+                   for e in flatten(self.client.tree(), screen["width"], screen["height"])]
+            if now == previous or time.monotonic() - start >= max_seconds:
+                return time.monotonic() - start
+            previous = now
+
+    def type_into(self, element: Element, text: str, clear: bool = False) -> None:
+        """Tap a field, then type once it has keyboard focus: what a tap and a type do, in one go.
+
+        The runner refuses to type while no field has keyboard focus, which is the test that counts: the tree's
+        focus flag misses it when the on-screen keyboard is hidden (a hardware keyboard)."""
+        self.client.tap(*element.center)
+        deadline = time.monotonic() + FOCUS_SECONDS
+        while True:
+            try:
+                self.client.type_text(text, clear=clear)
+                return
+            except runner.RunnerError as error:
+                if NO_FOCUS not in str(error):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise DeviceError(f"{element.describe()} did not take keyboard focus; nothing was typed") from None
+                time.sleep(0.1)
 
     def shows(self, text: str) -> bool:
         """Whether the screen shows `text` (any case, accents aside): in an element, or drawn without one

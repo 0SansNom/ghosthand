@@ -314,11 +314,16 @@ def pinch(
 def type_text(
     text: Annotated[str, typer.Argument(help='What to type; "" with --clear just empties the field.')],
     clear: Annotated[bool, typer.Option("--clear", help="Erase what the field holds first.")] = False,
+    index: Annotated[Optional[int], typer.Option("--index", "-i", help="Tap field N first, then type.")] = None,
     device: DeviceOption = None,
 ) -> None:
-    """Type into the focused text field."""
+    """Type into the focused text field, or into field N (-i N), tapped first."""
     dev = _device(device)
-    _guard(lambda: dev.client.type_text(text, clear=clear))
+    if index is not None:
+        element = _guard(lambda: dev.element(index))
+        _guard(lambda: dev.type_into(element, text, clear=clear))
+    else:
+        _guard(lambda: dev.client.type_text(text, clear=clear))
     typer.echo("Cleared and typed." if clear and text else "Cleared." if clear else "Typed.")
 
 

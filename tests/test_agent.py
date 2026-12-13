@@ -7,6 +7,7 @@ from PIL import Image
 from ghosthand.agent import TOOLS, Agent
 from ghosthand.device import Device
 from ghosthand.llm import Decision, Judgment, Usage
+from ghosthand.runner import RunnerError
 from ghosthand.simctl import Simulator
 
 
@@ -87,7 +88,7 @@ def make_agent(tmp_path, decisions, **kwargs):
 
 
 def test_successful_run_writes_trace(tmp_path, monkeypatch):
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     agent, client, llm = make_agent(tmp_path, [
         Decision("tap_element", {"index": 0, "reason": "open it"}, usage=Usage(100, 20, 50, 0)),
         Decision("finish", {"success": True, "summary": "done"}, usage=Usage(10, 5)),
@@ -109,7 +110,7 @@ def test_successful_run_writes_trace(tmp_path, monkeypatch):
 
 
 def test_bad_index_is_reported_to_the_model(tmp_path, monkeypatch):
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     agent, client, llm = make_agent(tmp_path, [
         Decision("tap_element", {"index": 7, "reason": "oops"}),
         Decision("finish", {"success": False, "summary": "gave up"}),
@@ -164,7 +165,7 @@ PLAN = {"checkpoints": [{"goal": "General open", "evidence": "Informations row"}
 
 
 def test_reliable_mode_plans_and_verifies(tmp_path, monkeypatch):
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     client = FakeClient()
     device = Device(Simulator("UDID", "iPhone Test", "Booted", "iOS 27.1"), client)
     llm = Reviewer(
@@ -220,7 +221,7 @@ class MovingClient(FakeClient):
 
 
 def run_with(tmp_path, monkeypatch, client):
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     device = Device(Simulator("UDID", "iPhone Test", "Booted", "iOS 27.1"), client)
     llm = Scripted([Decision("tap_element", {"index": 0, "reason": "open"}),
                     Decision("finish", {"success": False, "summary": "stop"})])
@@ -256,7 +257,7 @@ def test_tap_is_refused_when_a_floating_window_covers_the_element(tmp_path, monk
 
 
 def test_tap_sequence_runs_on_the_device_in_one_request(tmp_path, monkeypatch):
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     agent, client, llm = make_agent(tmp_path, [
         Decision("tap_sequence", {"steps": [{"index": 0, "label": ""}, {"index": -1, "label": "Informations"}],
                                   "reason": "open General then About"}),
@@ -268,7 +269,7 @@ def test_tap_sequence_runs_on_the_device_in_one_request(tmp_path, monkeypatch):
 
 
 def test_bad_tap_sequence_is_reported_and_nothing_is_tapped(tmp_path, monkeypatch):
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     agent, client, llm = make_agent(tmp_path, [
         Decision("tap_sequence", {"steps": [{"index": 7, "label": ""}], "reason": "x"}),
         Decision("finish", {"success": False, "summary": "stop"}),
@@ -279,7 +280,7 @@ def test_bad_tap_sequence_is_reported_and_nothing_is_tapped(tmp_path, monkeypatc
 
 
 def test_adjust_sets_a_wheel_and_refuses_a_button(tmp_path, monkeypatch):
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     agent, client, llm = make_agent(tmp_path, [
         Decision("adjust", {"index": 0, "value": "10", "reason": "a button is no wheel"}),
         Decision("finish", {"success": False, "summary": "stop"}),
@@ -332,7 +333,7 @@ def test_an_app_that_crashes_is_reported_in_the_journal(tmp_path, monkeypatch):
     from datetime import datetime, timezone
 
     from ghosthand.diagnostics import Crash
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     crash = Crash("com.apple.Preferences", "Preferences", datetime.now(timezone.utc), "EXC_BAD_ACCESS (SIGSEGV)",
                   ["Preferences  GeneralController.load()"], "/reports/Preferences.ips")
     monkeypatch.setattr("ghosthand.diagnostics.crashes", lambda target, since, bundle_id=None, apps_only=False:
@@ -348,7 +349,7 @@ def test_an_app_that_crashes_is_reported_in_the_journal(tmp_path, monkeypatch):
 
 
 def test_an_app_closing_without_a_report_and_home_pressed_on_purpose(tmp_path, monkeypatch):
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     monkeypatch.setattr("ghosthand.agent.CRASH_REPORT_WAIT", 0)
     agent, client, llm = make_agent(tmp_path, [
         Decision("tap_element", {"index": 0, "reason": "open it"}),
@@ -368,7 +369,7 @@ def test_an_app_closing_without_a_report_and_home_pressed_on_purpose(tmp_path, m
 
 
 def test_dismissing_spotlight_to_the_home_screen_is_not_a_crash(tmp_path, monkeypatch):
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     looked = []
     monkeypatch.setattr("ghosthand.diagnostics.crashes",
                         lambda target, since, bundle_id=None, apps_only=False: looked.append(bundle_id) or [])
@@ -389,7 +390,7 @@ def test_dismissing_spotlight_to_the_home_screen_is_not_a_crash(tmp_path, monkey
 
 
 def test_a_tap_sequence_uses_where_elements_are_now(tmp_path, monkeypatch):
-    monkeypatch.setattr("ghosthand.agent.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
     agent, client, _ = make_agent(tmp_path, [
         Decision("tap_sequence", {"steps": [{"index": 0, "label": ""}, {"index": -1, "label": "Wi-Fi"}],
                                   "reason": "open it"}),
@@ -404,7 +405,7 @@ def test_a_tap_sequence_uses_where_elements_are_now(tmp_path, monkeypatch):
     client.tree = counted
     agent.run("Open Wi-Fi")
     assert client.sequences[0][1] == {"label": "Wi-Fi"}
-    assert len(reads) == 3  # observe, the sequence's fresh read, observe
+    assert len(reads) == 4  # observe, the sequence's fresh read, the check that the screen is still, observe
 
 
 def test_a_crash_note_quotes_the_apps_last_errors_from_the_live_log(tmp_path, monkeypatch):
@@ -467,3 +468,40 @@ def test_wait_for_text_and_a_swipe_within_reach_the_device(tmp_path):
     journal = llm.prompts[-1]
     assert '"general" showed after' in journal  # "Général" on screen, any case, accents aside
     assert "is not inside a list or a scrolling view" in journal  # a lone button: refused, nothing scrolled
+
+
+def test_type_text_with_an_index_taps_the_field_then_types(tmp_path, monkeypatch):
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.FOCUS_SECONDS", 0.3)
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("type_text", {"text": "Bonjour", "index": 0, "reason": "fill it"}),
+        Decision("finish", {"success": True, "summary": "done"}),
+    ])
+    typed, refusals = [], [1, 1]  # the runner refuses twice while the keyboard comes up
+
+    def type_text(text, clear=False):
+        if refusals:
+            refusals.pop()
+            raise RunnerError("no text field has keyboard focus; tap one first")
+        typed.append(text)
+    client.type_text = type_text
+    agent.run("Fill the field")
+    assert len(client.taps) == 1 and typed == ["Bonjour"]
+    assert "ok (typed into [0]" in llm.prompts[1]
+
+
+def test_a_field_that_does_not_take_focus_gets_nothing_typed(tmp_path, monkeypatch):
+    monkeypatch.setattr("ghosthand.device.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("ghosthand.device.FOCUS_SECONDS", 0.2)
+    agent, client, llm = make_agent(tmp_path, [
+        Decision("type_text", {"text": "Bonjour", "index": 0, "reason": "fill it"}),
+        Decision("finish", {"success": True, "summary": "done"}),
+    ])
+    typed = []
+
+    def type_text(text, clear=False):
+        raise RunnerError("no text field has keyboard focus; tap one first")
+    client.type_text = type_text
+    agent.run("Fill the field")
+    assert typed == []
+    assert "did not take keyboard focus; nothing was typed" in llm.prompts[1]

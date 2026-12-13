@@ -44,6 +44,7 @@ uv run ghosthand wait-for "Downloaded" # until a text shows (--gone: until it le
 uv run ghosthand drag --from 3 --to 7  # press, hold, move and drop: reorder a list (or X1 Y1 X2 Y2)
 uv run ghosthand pinch 2              # zoom a map, photo or page in (0.5 zooms out; -i N for the view under [N])
 uv run ghosthand type "hello"         # --clear erases what the field holds first; type --clear "" empties it
+uv run ghosthand type -i 4 "hello"    # taps field [4] first, then types once it has keyboard focus
 uv run ghosthand screenshot screen.png
 uv run ghosthand doctor
 ```
