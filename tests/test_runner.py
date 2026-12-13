@@ -100,3 +100,50 @@ def test_start_runs_only_the_server_test(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="launched"):
         runner.start(target())
     assert f"-only-testing:{runner.SERVER_TEST}" in launched[0]
+
+
+class _Recorder(runner.RunnerClient):
+    """A client that records what it would send; `/erase` answers with `left` characters left."""
+
+    def __init__(self, left=0):
+        super().__init__("http://127.0.0.1:9")
+        self.sent, self.left = [], left
+
+    def _post(self, path, **body):
+        self.sent.append((path, body))
+        return {"ok": True, "left": self.left}
+
+
+def test_a_double_tap_and_a_long_press_are_told_apart():
+    client = _Recorder()
+    client.tap(1, 2, taps=2)
+    client.tap(1, 2, 1.5, taps=2)  # a hold wins: a press cannot also be a double tap
+    client.tap(1, 2)
+    assert [body for _, body in client.sent] == [
+        {"x": 1.0, "y": 2.0, "taps": 2}, {"x": 1.0, "y": 2.0, "duration": 1.5}, {"x": 1.0, "y": 2.0}]
+
+
+def test_a_drag_holds_before_and_after_moving():
+    client = _Recorder()
+    client.drag(10, 20, 30, 40)
+    path, body = client.sent[0]
+    assert path == "/swipe"
+    assert body["hold"] == 1.0 and body["holdAtEnd"] > 0
+    client.swipe(10, 20, 30, 40)
+    assert "hold" not in client.sent[1][1]  # a swipe still flicks at once
+
+
+def test_typing_with_clear_erases_first():
+    client = _Recorder()
+    client.type_text("Lyon", clear=True)
+    assert [path for path, _ in client.sent] == ["/erase", "/type"]
+    client.sent.clear()
+    client.type_text("", clear=True)  # just empty the field
+    assert [path for path, _ in client.sent] == ["/erase"]
+
+
+def test_text_left_after_the_cursor_is_reported():
+    client = _Recorder(left=3)
+    with pytest.raises(runner.RunnerError, match="3 characters stayed after the cursor"):
+        client.type_text("Lyon", clear=True)
+    assert [path for path, _ in client.sent] == ["/erase"]  # nothing typed onto the old text

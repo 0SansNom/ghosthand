@@ -21,13 +21,15 @@ The runner starts on the first call. No API key is needed: Claude Code does the 
 | Tool | Purpose |
 |---|---|
 | `ios_observe` | numbered element list + annotated screenshot (scaled to points) |
-| `ios_tap` | tap by `index` or `x`/`y`, long press with `hold_seconds` |
+| `ios_tap` | tap by `index` or `x`/`y`, long press with `hold_seconds`, double tap with `double` |
 | `ios_tap_sequence` | several taps in one call, each waiting for its target: for controls that vanish within seconds |
 | `ios_adjust` | set a picker wheel (time, date, list) to a row, or a slider to a position from 0 to 1 |
 | `ios_diagnose` | crash reports of the last minutes, and an app's error logs |
 | `ios_logs` | the device's live log, an iPhone's too: start, act, then read (one app, one process, or errors only) |
 | `ios_swipe` | a direction, or start and end points |
-| `ios_type` | type into the focused field |
+| `ios_drag` | press, hold, move and drop, between elements or points: reorder a list |
+| `ios_pinch` | zoom a map, photo or page in (scale above 1) or out |
+| `ios_type` | type into the focused field; `clear_first` erases what it holds |
 | `ios_press` | Home button |
 | `ios_launch` / `ios_terminate` | open / quit an app |
 | `ios_open_url` | URL or deep link |

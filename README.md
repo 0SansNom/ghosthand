@@ -67,7 +67,7 @@ ghosthand tree && ghosthand tap -i 4           # by hand: what is on screen, the
 <sup>2</sup> Only while "Allow local MCP servers" is on; an organization can turn it off.
 
 Then ask, for example: *"On my iPhone, open Settings and turn on dark mode."* The [list of actions](docs/mcp.md)
-covers taps, swipes, typing, wheels and sliders, apps, rotation, location, screen recording, crashes and logs.
+covers taps, double taps, swipes, drags, pinches, typing, wheels and sliders, apps, rotation, location, screen recording, crashes and logs.
 
 ## Benchmark
 

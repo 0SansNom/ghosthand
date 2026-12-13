@@ -151,16 +151,21 @@ def tap(
     y: Annotated[Optional[float], typer.Argument()] = None,
     index: Annotated[Optional[int], typer.Option("--index", "-i", help="Element number (see `tree`).")] = None,
     hold: Annotated[float, typer.Option(help="Press duration in seconds (long press).")] = 0.0,
+    double: Annotated[bool, typer.Option("--double", help="Double tap (zoom a photo or a map, select a word).")] = False,
     device: DeviceOption = None,
 ) -> None:
     """Tap an element (--index) or a point in points."""
+    if double and hold:
+        _fail("A tap is either held (--hold) or double (--double), not both.")
+    taps = 2 if double else 1
+    verb = "Double-tapped" if double else "Tapped"
     dev = _device(device)
     if index is not None:
-        element = _guard(lambda: dev.tap_element(index, hold or None))
-        typer.echo(f"Tapped {element.describe()}")
+        element = _guard(lambda: dev.tap_element(index, hold or None, taps=taps))
+        typer.echo(f"{verb} {element.describe()}")
     elif x is not None and y is not None:
-        _guard(lambda: dev.client.tap(x, y, hold or None))
-        typer.echo(f"Tapped ({x:.0f}, {y:.0f})")
+        _guard(lambda: dev.client.tap(x, y, hold or None, taps=taps))
+        typer.echo(f"{verb} ({x:.0f}, {y:.0f})")
     else:
         _fail("Give either --index N or X Y.")
 
@@ -242,12 +247,60 @@ def swipe(
     typer.echo(f"Swiped {direction}")
 
 
+@app.command()
+def drag(
+    from_x: Annotated[Optional[float], typer.Argument()] = None,
+    from_y: Annotated[Optional[float], typer.Argument()] = None,
+    to_x: Annotated[Optional[float], typer.Argument()] = None,
+    to_y: Annotated[Optional[float], typer.Argument()] = None,
+    from_index: Annotated[Optional[int], typer.Option("--from", help="Element to pick up (see `tree`).")] = None,
+    to_index: Annotated[Optional[int], typer.Option("--to", help="Element whose place it goes to.")] = None,
+    hold: Annotated[float, typer.Option(help="Seconds to hold before moving, so the app picks it up.")] = 1.0,
+    device: DeviceOption = None,
+) -> None:
+    """Press and hold, move and drop: reorder a list, move an icon. `drag --from 3 --to 7` or `drag X1 Y1 X2 Y2`."""
+    dev = _device(device)
+    points = [from_x, from_y, to_x, to_y]
+    if from_index is not None and to_index is not None:
+        start, goal = _guard(lambda: (dev.element(from_index), dev.element(to_index)))
+        _guard(lambda: dev.client.drag(*start.center, *goal.center, hold=hold))
+        typer.echo(f"Dragged {start.describe()} to {goal.describe()}")
+    elif None not in points:
+        _guard(lambda: dev.client.drag(*points, hold=hold))
+        typer.echo(f"Dragged ({from_x:.0f}, {from_y:.0f}) to ({to_x:.0f}, {to_y:.0f})")
+    else:
+        _fail("Give --from N --to M, or X1 Y1 X2 Y2.")
+
+
+@app.command()
+def pinch(
+    scale: Annotated[float, typer.Argument(help="Above 1 zooms in (2 doubles), below 1 zooms out (0.5).")],
+    index: Annotated[Optional[int], typer.Option("--index", "-i", help="An element inside the view to zoom.")] = None,
+    device: DeviceOption = None,
+) -> None:
+    """Pinch to zoom a map, a photo or a web page (the middle of the screen without --index)."""
+    if not 0.1 <= scale <= 10:
+        _fail("The scale must be between 0.1 and 10.")
+    dev = _device(device)
+    if index is not None:
+        point = _guard(lambda: dev.element(index)).center
+    else:
+        screen = _guard(dev.client.screen)
+        point = (screen["width"] / 2, screen["height"] / 2)
+    _guard(lambda: dev.client.pinch(*point, scale))
+    typer.echo(f"Zoomed {'in' if scale >= 1 else 'out'} ×{scale:g}")
+
+
 @app.command("type")
-def type_text(text: str, device: DeviceOption = None) -> None:
+def type_text(
+    text: Annotated[str, typer.Argument(help='What to type; "" with --clear just empties the field.')],
+    clear: Annotated[bool, typer.Option("--clear", help="Erase what the field holds first.")] = False,
+    device: DeviceOption = None,
+) -> None:
     """Type into the focused text field."""
     dev = _device(device)
-    _guard(lambda: dev.client.type_text(text))
-    typer.echo("Typed.")
+    _guard(lambda: dev.client.type_text(text, clear=clear))
+    typer.echo("Cleared and typed." if clear and text else "Cleared." if clear else "Typed.")
 
 
 @app.command()

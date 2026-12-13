@@ -84,7 +84,7 @@ final class Router {
     /// Actions that wait for the app to settle. One of them slower than `restlessSeconds` (beyond what it asked
     /// for: a long press, a slow swipe) means the app never settles: stop waiting for its animations.
     private func noteRestless(_ request: HTTPRequest, seconds: TimeInterval) {
-        let waits = ["/tap", "/swipe", "/type", "/press", "/adjust", "/launch", "/terminate"]
+        let waits = ["/tap", "/swipe", "/type", "/erase", "/pinch", "/press", "/adjust", "/launch", "/terminate"]
         guard seconds > Self.restlessSeconds, request.method == "POST", waits.contains(request.path) else { return }
         let body = (try? request.json()) ?? [:]
         let asked = (body["duration"] as? Double ?? 0) + (body["seconds"] as? Double ?? 0)
@@ -170,6 +170,8 @@ final class Router {
             let point = coordinate(x: try number(body, "x"), y: try number(body, "y"))
             if let duration = body["duration"] as? Double, duration > 0 {
                 point.press(forDuration: duration)
+            } else if body["taps"] as? Int == 2 {
+                point.doubleTap()
             } else {
                 point.tap()
             }
@@ -229,14 +231,35 @@ final class Router {
             let fromX = try number(body, "fromX"), fromY = try number(body, "fromY")
             let toX = try number(body, "toX"), toY = try number(body, "toY")
             let duration = max(body["duration"] as? Double ?? 0.3, 0.05)
+            // A drag is a swipe that first holds long enough to pick the thing up (a list row, an icon),
+            // then holds at the end so it is dropped there rather than flung.
+            let hold = min(max(body["hold"] as? Double ?? 0.05, 0.05), 5)
+            let holdAtEnd = min(max(body["holdAtEnd"] as? Double ?? 0, 0), 5)
             let distance = hypot(toX - fromX, toY - fromY)
             coordinate(x: fromX, y: fromY).press(
-                forDuration: 0.05,
+                forDuration: hold,
                 thenDragTo: coordinate(x: toX, y: toY),
-                withVelocity: XCUIGestureVelocity(distance / duration),
-                thenHoldForDuration: 0
+                withVelocity: XCUIGestureVelocity(max(distance, 1) / duration),
+                thenHoldForDuration: holdAtEnd
             )
             return .json(["ok": true])
+
+        case ("POST", "/pinch"):
+            // XCUITest pinches an element, at its center: the smallest zoomable view under the point
+            // (a map, a photo, a web page), else the whole app.
+            let body = try request.json()
+            let scale = try number(body, "scale")
+            guard scale > 0 else { throw RunnerError.badRequest("'scale' must be above 0: below 1 zooms out") }
+            let point = CGPoint(x: try number(body, "x"), y: try number(body, "y"))
+            let app = application(activeAppID())
+            let views = [app.maps, app.webViews, app.scrollViews, app.images]
+                .flatMap { $0.allElementsBoundByIndex }
+                .filter { $0.frame.contains(point) }
+            let target = views.min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height } ?? app
+            // Velocity is in scale factor per second, signed like the scale: zoom in fast, out fast.
+            target.pinch(withScale: CGFloat(scale), velocity: scale >= 1 ? 2 : -2)
+            let frame = target.frame
+            return .json(["ok": true, "center": ["x": frame.midX, "y": frame.midY]])
 
         case ("POST", "/type"):
             let body = try request.json()
@@ -246,6 +269,26 @@ final class Router {
             }
             target.typeText(text)
             return .json(["ok": true])
+
+        case ("POST", "/erase"):
+            // The Delete key, as many times as the field holds characters (or `count`). It deletes before the
+            // cursor, so text after the cursor stays: the answer says how much is left.
+            let body = try request.json()
+            guard let target = focusedApp() else {
+                throw RunnerError.actionFailed("no text field has keyboard focus; tap one first")
+            }
+            let field = target.descendants(matching: .any)
+                .matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+            let length = { () -> Int in
+                let value = field.value as? String ?? ""
+                return value == (field.placeholderValue ?? "") ? 0 : value.count  // an empty field shows its placeholder
+            }
+            let count = body["count"] as? Int ?? length()
+            guard count >= 0 else { throw RunnerError.badRequest("'count' cannot be negative") }
+            if count > 0 {
+                target.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+            }
+            return .json(["ok": true, "erased": count, "left": length()])
 
         case ("POST", "/press"):
             let body = try request.json()
