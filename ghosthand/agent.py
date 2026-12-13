@@ -34,7 +34,8 @@ already holds, type_text with replace.
 - To move something (reorder a list, move an event), use drag, not swipe: a swipe only scrolls.
 - iOS has no back button: tap the back button at the top left of the screen, or swipe_points from \
 (2, mid-height) to (250, mid-height).
-- Content beyond the screen is reached by swiping; "up" moves the finger up and reveals what is below.
+- Content beyond the screen is reached by swiping; "up" moves the finger up and reveals what is below. In a \
+sheet, a panel or a carousel, give swipe an element inside it as within, or the page behind may scroll instead.
 - Open apps with launch_app rather than hunting for icons. Installed apps are listed below.
 - After an action, the screen may still be animating or loading; use wait when the journal says the screen \
 did not change and you expected it to.
@@ -108,8 +109,11 @@ TOOLS = [
           "Pinch to zoom a map, a photo or a web page: scale above 1 zooms in (2 doubles), below 1 zooms out "
           "(0.5 halves). It zooms the view under the element index, at its center; -1 for the screen's middle.",
           {"index": {"type": "integer"}, "scale": {"type": "number"}, "reason": REASON}),
-    _tool("swipe", "Swipe from the screen center. The direction is the finger's: up reveals content below.",
-          {"direction": {"type": "string", "enum": ["up", "down", "left", "right"]}, "reason": REASON}),
+    _tool("swipe", "Swipe to scroll. The direction is the finger's: up reveals content below.",
+          {"direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+           "within": {"type": "integer", "description": "An element inside the list, sheet or carousel to scroll, "
+                      "so that one scrolls rather than what is behind it; -1 for the whole screen."},
+           "reason": REASON}),
     _tool("swipe_points", "Swipe between two points in points, e.g. from the left edge to go back.",
           {"from_x": {"type": "number"}, "from_y": {"type": "number"},
            "to_x": {"type": "number"}, "to_y": {"type": "number"}, "reason": REASON}),
@@ -123,6 +127,11 @@ TOOLS = [
     _tool("launch_app", "Open an installed app by bundle ID (bring it to front if already running).",
           {"bundle_id": {"type": "string"}, "reason": REASON}),
     _tool("open_url", "Open a URL or deep link.", {"url": {"type": "string"}, "reason": REASON}),
+    _tool("wait_for_text",
+          "Wait until a text shows on screen (a page loaded, \"Downloaded\"), or with gone until it leaves (\"Loading\", "
+          "a spinner's label). It returns as soon as it happens: better than guessing a wait.",
+          {"text": {"type": "string"}, "gone": {"type": "boolean"},
+           "seconds": {"type": "number", "description": "Longest wait, 1 to 15."}, "reason": REASON}),
     _tool("wait", "Wait for loading or animations to finish.",
           {"seconds": {"type": "number", "description": "Between 0.5 and 5."}, "reason": REASON}),
     _tool("finish", "End the task. Call it once the outcome is visible on screen, or when you cannot proceed.",
@@ -498,8 +507,19 @@ class Agent:
                     client.pinch(*point, scale)
                     outcome = f"ok (zoomed {'in' if scale >= 1 else 'out'})"
                 case "swipe":
-                    self.device.swipe_direction(args["direction"])
-                    outcome = "ok"
+                    within = int(args.get("within", -1))
+                    if within >= 0:
+                        target, current = self._on_screen(elements, within, "nothing was scrolled")
+                        self.device.swipe_direction(args["direction"], within=current)
+                        outcome = f"ok (scrolled the view around {target.describe()})"
+                    else:
+                        self.device.swipe_direction(args["direction"])
+                        outcome = "ok"
+                case "wait_for_text":
+                    text, gone = str(args["text"]), bool(args.get("gone"))
+                    seconds = min(max(float(args.get("seconds", 10)), 1.0), 15.0)
+                    took = self.device.wait_for_text(text, gone=gone, timeout=seconds)
+                    return True, f'ok ("{text}" {"left" if gone else "showed"} after {took:.1f} s)'
                 case "swipe_points":
                     client.swipe(float(args["from_x"]), float(args["from_y"]), float(args["to_x"]), float(args["to_y"]))
                     outcome = "ok"

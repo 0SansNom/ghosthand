@@ -1,14 +1,17 @@
+import time
 from dataclasses import dataclass
 from typing import Callable
 
 from . import runner
-from .targeting import adjust_value, covered_error
+from .targeting import adjust_value, covered_error, fold
 from .targets import Target, TargetError, resolve_target
-from .tree import Element, add_screen_text, flatten
+from .tree import Element, add_screen_text, flatten, scroll_area
 
 DeviceError = TargetError
 
 SWIPE_FRACTION = 0.3
+AREA_SWIPE_FRACTION = 0.5  # of a list or panel: smaller than the screen, so a larger share of it
+MAX_WAIT = 30.0
 
 LOCKED_MESSAGE = ("The iPhone is locked. Unlock it by hand (Face ID or passcode); to keep it unlocked, set "
                   "Settings > Display & Brightness > Auto-Lock to Never while automating.")
@@ -80,13 +83,44 @@ class Device:
             raise DeviceError(str(error)) from error
         return element, self.client.adjust(*element.center, target)
 
-    def swipe_direction(self, direction: str) -> None:
-        # The direction is the finger's: "up" scrolls content down.
-        screen = self.client.screen()
-        w, h = screen["width"], screen["height"]
-        cx, cy = w / 2, h / 2
-        dx = {"left": -1, "right": 1}.get(direction, 0) * w * SWIPE_FRACTION
-        dy = {"up": -1, "down": 1}.get(direction, 0) * h * SWIPE_FRACTION
-        if not dx and not dy:
+    def swipe_direction(self, direction: str, within: Element | None = None) -> None:
+        """Swipe from the middle of the screen, or of the list or panel around `within`: a list in a sheet, a
+        carousel, a page under a panel. The direction is the finger's: "up" scrolls content down."""
+        sign_x = {"left": -1, "right": 1}.get(direction, 0)
+        sign_y = {"up": -1, "down": 1}.get(direction, 0)
+        if not sign_x and not sign_y:
             raise DeviceError(f"unknown direction {direction!r}; expected up, down, left or right")
+        screen = self.client.screen()
+        area, fraction = {"x": 0, "y": 0, "width": screen["width"], "height": screen["height"]}, SWIPE_FRACTION
+        if within is not None:
+            found = scroll_area(self.client.tree(), *within.center, screen["width"], screen["height"])
+            if found is None:
+                raise DeviceError(f"{within.describe()} is not inside a list or a scrolling view; nothing was scrolled")
+            if min(found["width"], found["height"]) < 40:
+                raise DeviceError(f"the view around {within.describe()} is too small to swipe in")
+            area, fraction = found, AREA_SWIPE_FRACTION
+        cx, cy = area["x"] + area["width"] / 2, area["y"] + area["height"] / 2
+        dx, dy = sign_x * area["width"] * fraction, sign_y * area["height"] * fraction
         self.client.swipe(cx - dx / 2, cy - dy / 2, cx + dx / 2, cy + dy / 2)
+
+    def shows(self, text: str) -> bool:
+        """Whether the screen shows `text` (any case, accents aside): in an element, or drawn without one
+        (a web page, a custom view), as the device reads it."""
+        wanted = fold(text)
+        if any(wanted in fold(f"{e.label} {e.value} {e.placeholder}") for e in self.elements()):
+            return True
+        return any(wanted in fold(item.get("text", "")) for item in self.client.text(accurate=False))
+
+    def wait_for_text(self, text: str, gone: bool = False, timeout: float = 10.0, interval: float = 0.5) -> float:
+        """Wait until `text` shows on screen, or with `gone` until it leaves; returns the seconds it took."""
+        if not fold(text):
+            raise DeviceError("give a text to wait for")
+        timeout = min(max(timeout, 0.5), MAX_WAIT)
+        start = time.monotonic()
+        while True:
+            if self.shows(text) != gone:
+                return time.monotonic() - start
+            if time.monotonic() - start >= timeout:
+                state = "is still on screen" if gone else "did not show"
+                raise DeviceError(f'"{text}" {state} after {timeout:g} s')
+            time.sleep(interval)

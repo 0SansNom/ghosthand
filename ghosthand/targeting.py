@@ -88,11 +88,11 @@ def pick_row(value: str, rows: list[str]) -> str:
     itself ignoring case and accents, else the row whose number it is ("7" for "7 minutes", "07" or
     "7 h"), else the one row that begins with it ("dec" for "décembre"). Raises ValueError when no
     row or several rows fit, naming them."""
-    wanted = _fold(value)
+    wanted = fold(value)
     number = int(wanted) if wanted.isdecimal() else None
-    tests = [lambda row: _fold(row) == wanted,
+    tests = [lambda row: fold(row) == wanted,
              lambda row: number is not None and _first_number(row) == number,
-             lambda row: bool(wanted) and _fold(row).startswith(wanted)]
+             lambda row: bool(wanted) and fold(row).startswith(wanted)]
     for test in tests:
         found = [row for row in rows if test(row)]
         if len(found) == 1:
@@ -119,7 +119,7 @@ def row_candidates(row: str, rows: list[str]) -> list[str]:
     return found
 
 
-def _fold(text: str) -> str:
+def fold(text: str) -> str:
     """Case, accents and spacing aside: "Décembre " and "decembre" are the same."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())

@@ -279,7 +279,7 @@ def ios_tap_sequence(steps: list[SequenceStep], device: str | None = None) -> st
 def ios_swipe(direction: Literal["up", "down", "left", "right"] | None = None,
               from_x: float | None = None, from_y: float | None = None,
               to_x: float | None = None, to_y: float | None = None,
-              duration: float = 0.3, device: str | None = None) -> str:
+              duration: float = 0.3, within_index: int | None = None, device: str | None = None) -> str:
     """Swipe: either a direction from the screen center, or explicit points.
 
     The direction is the finger's: "up" scrolls content down (reveals what is below).
@@ -292,9 +292,15 @@ def ios_swipe(direction: Literal["up", "down", "left", "right"] | None = None,
         to_x: End x in points.
         to_y: End y in points.
         duration: Gesture duration in seconds; shorter is a faster fling.
+        within_index: With a direction, an element inside the list, sheet or carousel to scroll, so that one
+            scrolls rather than what is behind it.
         device: Simulator name or UDID.
     """
     dev = _device(device)
+    if direction and within_index is not None:
+        element, current = _element_now(dev, within_index, "nothing was scrolled")
+        _call(lambda: dev.swipe_direction(direction, within=current))
+        return _after_action(dev, f"Swiped {direction} in the view around {element.describe()}")
     if direction:
         _call(lambda: dev.swipe_direction(direction))
         return _after_action(dev, f"Swiped {direction}")
@@ -302,6 +308,22 @@ def ios_swipe(direction: Literal["up", "down", "left", "right"] | None = None,
         raise ToolError("Give a direction, or all of from_x, from_y, to_x, to_y.")
     _call(lambda: dev.client.swipe(from_x, from_y, to_x, to_y, duration))
     return _after_action(dev, f"Swiped ({from_x:.0f},{from_y:.0f}) -> ({to_x:.0f},{to_y:.0f})")
+
+
+@server.tool(structured_output=False)
+def ios_wait_for_text(text: str, gone: bool = False, timeout_seconds: float = 10, device: str | None = None) -> str:
+    """Wait until a text shows on screen (a page loaded, "Downloaded"), or with gone until it leaves ("Loading").
+    Returns as soon as it happens; it matches any case, accents aside, and text drawn outside the element tree.
+
+    Args:
+        text: The text, or part of it.
+        gone: Wait for it to leave instead.
+        timeout_seconds: Longest wait, up to 30.
+        device: Simulator name or UDID.
+    """
+    dev = _device(device)
+    took = _call(lambda: dev.wait_for_text(text, gone=gone, timeout=timeout_seconds))
+    return _after_action(dev, f'"{text}" {"left" if gone else "showed"} after {took:.1f} s')
 
 
 @server.tool(structured_output=False)

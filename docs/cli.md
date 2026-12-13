@@ -39,7 +39,8 @@ uv run ghosthand runner start         # build (first time) and start the runner
 uv run ghosthand tree                 # visible elements, numbered (--text: plus text read off the screen)
 uv run ghosthand tap -i 4             # tap element [4] (--hold 1 for a long press, --double for a double tap)
 uv run ghosthand launch com.apple.Preferences
-uv run ghosthand swipe up
+uv run ghosthand swipe up             # --within N scrolls the list or panel around element [N] instead
+uv run ghosthand wait-for "Downloaded" # until a text shows (--gone: until it leaves), up to --timeout seconds
 uv run ghosthand drag --from 3 --to 7  # press, hold, move and drop: reorder a list (or X1 Y1 X2 Y2)
 uv run ghosthand pinch 2              # zoom a map, photo or page in (0.5 zooms out; -i N for the view under [N])
 uv run ghosthand type "hello"         # --clear erases what the field holds first; type --clear "" empties it

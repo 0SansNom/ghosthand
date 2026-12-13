@@ -239,12 +239,31 @@ def adjust(
 @app.command()
 def swipe(
     direction: Annotated[str, typer.Argument(help="up, down, left or right (finger direction).")],
+    within: Annotated[Optional[int], typer.Option("--within", help="Scroll the list or panel around element N.")] = None,
     device: DeviceOption = None,
 ) -> None:
-    """Swipe from the screen center."""
+    """Swipe from the screen center, or inside the list or panel around an element (--within)."""
     dev = _device(device)
-    _guard(lambda: dev.swipe_direction(direction))
-    typer.echo(f"Swiped {direction}")
+    if within is None:
+        _guard(lambda: dev.swipe_direction(direction))
+        typer.echo(f"Swiped {direction}")
+        return
+    element = _guard(lambda: dev.element(within))
+    _guard(lambda: dev.swipe_direction(direction, within=element))
+    typer.echo(f"Swiped {direction} in the view around {element.describe()}")
+
+
+@app.command("wait-for")
+def wait_for(
+    text: Annotated[str, typer.Argument(help="The text, or part of it (any case, accents aside).")],
+    gone: Annotated[bool, typer.Option("--gone", help="Wait for it to leave the screen instead.")] = False,
+    timeout: Annotated[float, typer.Option(help="Longest wait in seconds, up to 30.")] = 10.0,
+    device: DeviceOption = None,
+) -> None:
+    """Wait until a text shows on screen, or leaves it (--gone)."""
+    dev = _device(device)
+    took = _guard(lambda: dev.wait_for_text(text, gone=gone, timeout=timeout))
+    typer.echo(f'"{text}" {"left" if gone else "showed"} after {took:.1f} s')
 
 
 @app.command()
